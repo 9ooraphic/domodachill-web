@@ -1,0 +1,128 @@
+/* domodachill — base + intro motion
+   ------------------------------------------------------------------ */
+
+:root {
+  --ink: #424243;
+  --bg: #ffffff;
+
+  /* 인트로 모션 타이밍 (intro.js의 TIME 값과 맞춰둘 것) */
+  --pop-dur: 520ms;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  overflow-x: hidden;           /* 공이 화면 밖에서 굴러오므로 */
+  -webkit-font-smoothing: antialiased;
+  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo",
+               "Helvetica Neue", Arial, sans-serif;
+}
+
+/* ------------------------------------------------------------------ */
+/* 히어로                                                               */
+/* ------------------------------------------------------------------ */
+
+.hero {
+  position: relative;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2.6rem;
+}
+
+.stage {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  cursor: pointer;              /* 클릭하면 인트로 다시 재생 */
+}
+
+.logo {
+  display: block;
+  width: min(62vw, 660px);
+  height: auto;
+  overflow: visible;            /* 화면 밖 공이 잘리지 않도록 */
+}
+
+/* ⑦ 가 위로 비어져 나와 있어서 svg 박스를 가운데 두면 글자가 아래로
+   쳐져 보인다. 글자 박스가 세로 한가운데 오도록 그만큼 올려 둔다.
+   (viewBox 403×83 기준 9.53 / 83. 가로는 ⑦ 까지 포함한 덩어리 기준 그대로) */
+.logo { transform: translateY(-11.482%); }
+
+
+@media (max-width: 760px) {
+  .logo { width: 80vw; }
+  .hero { gap: 2rem; }
+}
+
+.word path,
+.ball .ink { fill: var(--ink); }
+
+/* 7 안쪽으로 뒤가 비치지 않게 깔아둔 흰 면 */
+.ball .paper { fill: var(--bg); }
+
+.shadow { fill: var(--ink); }
+
+/* ------------------------------------------------------------------ */
+/* 글자 하나씩 통통 튀어 올라오기                                        */
+/* ------------------------------------------------------------------ */
+
+.ltr {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;   /* 베이스라인에서 솟아오르게 */
+}
+
+.ltr.in {
+  animation: letter-pop var(--pop-dur) cubic-bezier(.2, .72, .24, 1) forwards;
+}
+
+@keyframes letter-pop {
+  0%   { opacity: 0; transform: translateY(15px) scale(1.16, .58); }
+  38%  { opacity: 1; transform: translateY(-4.5px) scale(.92, 1.12); }
+  62%  { opacity: 1; transform: translateY(1.6px) scale(1.05, .95); }
+  82%  { transform: translateY(-.6px) scale(.985, 1.015); }
+  100% { opacity: 1; transform: translateY(0) scale(1, 1); }
+}
+
+/* 공이 바닥을 차고 튀어오를 때 글자 전체가 같이 눌렸다 펴짐 */
+.word {
+  transform-box: view-box;
+  transform-origin: 50% 100%;
+}
+
+.word.kick {
+  animation: word-kick 520ms cubic-bezier(.2, .7, .3, 1) both;
+}
+
+@keyframes word-kick {
+  0%   { transform: scale(1, 1); }
+  22%  { transform: scale(1.022, .962); }
+  52%  { transform: scale(.992, 1.016); }
+  78%  { transform: scale(1.004, .995); }
+  100% { transform: scale(1, 1); }
+}
+
+/* 첫 페인트에서 공이 제자리에 깜빡 보이는 것 방지 */
+.ball { opacity: 0; }
+.is-ready .ball,
+.no-motion .ball { opacity: 1; }
+
+/* ------------------------------------------------------------------ */
+/* 모션 최소화 설정                                                      */
+/* ------------------------------------------------------------------ */
+
+.no-motion .ltr { opacity: 1; animation: none; transform: none; }
+.no-motion .word.kick { animation: none; }
+
+/* 개발용 : window.__intro.seek() 로 한 프레임 세워볼 때 */
+.is-frozen .ltr.in { animation: none; opacity: 1; transform: none; }

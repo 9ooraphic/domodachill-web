@@ -1,0 +1,16 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "domodachill",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-I",
+        "-c",
+        "import os,functools,http.server,socketserver;os.chdir('/Users/leewonwoo/Desktop/domodachill_web');H=functools.partial(http.server.SimpleHTTPRequestHandler,directory='/Users/leewonwoo/Desktop/domodachill_web');socketserver.ThreadingTCPServer.allow_reuse_address=True;socketserver.ThreadingTCPServer(('127.0.0.1',5173),H).serve_forever()"
+      ],
+      "port": 5173,
+      "url": "http://localhost:5173"
+    }
+  ]
+}

@@ -1,0 +1,2545 @@
+/* domodachill — 연 (project page)
+ *
+ * 움직임 원칙 (자연스러움을 위해)
+ *  1. 사인 스택 대신 '값 잡음(fBm)' 으로 흘러간다 → 반복되는 티가 없다.
+ *  2. 스프링(언더댐핑)을 쓰지 않는다 → 튕기거나 덜컹이지 않는다.
+ *     위치는 임계 감쇠 평활(SmoothDamp)로만 따라간다. 오버슈트가 구조적으로 없다.
+ *  3. 모든 감쇠는 dt 기반 지수 감쇠라 프레임 수에 흔들리지 않는다.
+ *  4. 자세(눕기·기울기)는 따로 흔드는 게 아니라 '실제 속도'에서 나온다.
+ *  5. 손을 놓으면 바람이 아주 천천히 연을 정면으로 돌려놓는다 (과감쇠, 왕복 없음).
+ *  6. 가만히 있을 때도 돌풍(느린 세기 × 잔 떨림)이 연과 꼬리를 같이 때린다.
+ *     떨림은 궤적·손과 따로 계산해 그림에만 더하므로 조작감을 흐리지 않는다.
+ * ------------------------------------------------------------------ */
+
+(() => {
+  'use strict';
+
+  const sky     = document.getElementById('sky');
+  const stage   = document.getElementById('stage');
+  const kite    = document.getElementById('kite');
+  // 안내 문구는 빼 두었다. 다시 넣어도 그대로 돌아가도록 없으면 흉내만 낸다
+  const hint    = document.getElementById('hint') ||
+                  { classList: { add() {}, remove() {} }, textContent: '' };
+
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const menu = sky.querySelector('.yeon-menu');
+  const menuToggle = document.getElementById('menuToggle');
+  const mobileMenu = window.matchMedia('(max-width: 760px)');
+  // 천이 떨어지고 끌려 나가는 모션은 화면 폭과 상관없이 쓴다 (피씨도 같게).
+  // 멈춰 서는 자리는 각자 css 가 정한다 — 모바일은 가운데, 피씨는 오른쪽 끝.
+  const flagMotion = window.matchMedia('(prefers-reduced-motion: no-preference)');
+  const setMobileMenu = open => {
+    menuToggle.setAttribute('aria-expanded', String(open));
+    menuToggle.setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기');
+    menu.inert = mobileMenu.matches && (!open || Boolean(sky.querySelector('.info-panel:not([inert])')));
+  };
+  const closeMobileMenu = () => {
+    menuToggle.focus({ preventScroll: true });
+    setMobileMenu(false);
+  };
+  setMobileMenu(false);
+  mobileMenu.addEventListener('change', () => setMobileMenu(false));
+  menuToggle.addEventListener('click', () => {
+    const open = menuToggle.getAttribute('aria-expanded') !== 'true';
+    if (!open && menu.querySelector('[aria-expanded="true"]')) {
+      closeMenuPanel();
+      return;
+    }
+    setMobileMenu(open);
+  });
+  const panelToggles = menu.querySelectorAll('[aria-controls]');
+  const otherMenuButtons = menu.querySelectorAll('[aria-pressed]');
+  const infoPanels = sky.querySelectorAll('.info-panel');
+  const flagFlights = new Map();
+  // transform 을 읽어 올 때 'none' 을 DOMMatrix 에 넣으면 터진다
+  const matrixOf = value =>
+    value && value !== 'none' ? new DOMMatrix(value) : new DOMMatrix();
+  // 잘라내는 면의 아래 가장자리 = polygon 세 번째 점의 y (숫자만 훑는다)
+  const clipHem = value => {
+    if (!value || value === 'none') return null;
+    const numbers = value.match(/-?[\d.]+/g);
+    return numbers && numbers.length >= 6 ? parseFloat(numbers[5]) : null;
+  };
+  // 모바일 펼침 때 잘라내는 면은 천 여백(--cloth-padding 140px)을 덮을 만큼 넓게 잡는다
+  const CLOTH_MARGIN = 160;
+  function flyFlag(panel, opening) {
+    const previous = flagFlights.get(panel);
+    /* 제 왼쪽 끝에서 화면 오른쪽 끝까지. 가운데에 선 모바일도, 오른쪽
+       가장자리에 선 피씨도 이 식 하나로 맞는다 (예전 식은 가운데에 있다고
+       치고 재서, 피씨에서는 필요한 거리의 두 배 가까이 날아갔다). */
+    const distance = sky.clientWidth - panel.offsetLeft + 112;
+    const rise = Math.max(24, sky.clientHeight * .062);
+    const width = panel.offsetWidth, height = panel.offsetHeight;
+    /* 위쪽 끝을 top, 아래쪽 끝을 bottom 에서 자르는 면. 좌우는 천 여백까지 열어 둔다.
+       아랫단은 곧은 자가 아니다 — 떨어지는 동안(bow) 가운데가 처지고, 붙들린
+       오른쪽보다 왼쪽이 조금 늦게 내려온다. 점 개수는 어느 때나 같아야
+       구간 사이가 매끄럽게 이어진다. */
+    const HEM = 8;
+    const band = (top, bottom, bow = 0) => {
+      const points = [`${-CLOTH_MARGIN}px ${top}px`, `${width + CLOTH_MARGIN}px ${top}px`];
+      for (let i = HEM; i >= 0; i--) {
+        const f = i / HEM;                       // 1 = 집게 쪽(오른쪽), 0 = 왼쪽
+        const x = -CLOTH_MARGIN + f * (width + 2 * CLOTH_MARGIN);
+        const dip = bow * (.8 * Math.sin(Math.PI * f) - .55 * (1 - f));
+        points.push(`${x.toFixed(1)}px ${(bottom + dip).toFixed(1)}px`);
+      }
+      return `polygon(${points.join(', ')})`;
+    };
+    const full = band(-CLOTH_MARGIN, height + CLOTH_MARGIN);
+    // 이어 붙일 자리는 반드시 취소 '전에' 읽어 둔다 (취소하면 원위치로 돌아간다)
+    const style = getComputedStyle(panel);
+    const resumeFrom = previous && style.transform !== 'none' ? style.transform : null;
+    const resumeClip = previous ? style.clipPath : null;
+    const wasOpening = Boolean(previous?.opening);
+    previous?.cancel();
+    panel.classList.toggle('flag-exiting', !opening);
+
+    let frames, duration, easing = 'linear';
+    if (opening) {
+      /* 들어올 때 : 위쪽 가장자리는 손에 붙들린 채, 말아 쥐고 있던 아랫단을
+         놓아 버린다. 그래서 처음엔 느리고 떨어질수록 빨라진다 (중력).
+         끝에서 브레이크를 밟지 않는다 — 멎는 건 천이 팽팽해져서다.
+         다 내려온 뒤에도 조금 더 열어 두는 건, 제 무게로 늘어난 밑단이
+         잘리지 않게 하려는 것이다. 늘어지고 출렁이는 몫은 천이 직접 한다
+         (아래 sag 스프링과 shiver). */
+      frames = [
+        /* 두 구간이지만 이어 보면 하나의 포물선(자유낙하)이다. 중간 키프레임은
+           그 포물선이 그 시각에 가 있을 자리에 두고, 가감속도 거기 맞춰 잇는다.
+           (이어진 자리에서 속도가 꺾이면 '툭' 걸리는 게 바로 보인다) */
+        { clipPath: wasOpening && resumeClip ? resumeClip : band(0, 0),
+          easing: 'cubic-bezier(.17,.02,.5,.04)' },
+        { offset: .34, clipPath: band(0, height * .3, 26),
+          easing: 'cubic-bezier(.4,.28,.65,.55)' },
+        // 다 내려온 자리에서 천이 팽팽해지며 멎는다 (멎는 충격은 sag 스프링이 받는다)
+        { offset: .62, clipPath: band(0, height + 92, 9), easing: 'cubic-bezier(.3,.6,.4,1)' },
+        { clipPath: full }
+      ];
+      // 나가던 중에 되돌아온 경우, 날아가 있던 자리에서 제자리로 돌아오며 펼친다
+      if (resumeFrom) {
+        frames[0].transform = resumeFrom;
+        frames[frames.length - 1].transform = 'none';
+      }
+      duration = wasOpening ? 460 : 1060;
+    } else {
+      /* 나갈 때 : 패널의 transform 은 천 전체가 아니라 '집게(오른쪽 위 X)' 의 궤적이다.
+         (transform-origin 이 그 자리에 있다. 몸통이 뒤로 늘어나며 따라오는 건
+          아래 drag 스프링이 천 스스로 하게 한다)
+         손은 한 번 잡으면 멈추지 않는다 — 쥐고, 당기고, 빠져나갈 때까지
+         한 동작이다. 그래서 구간을 나누지 않고 가감속 하나로만 간다.
+         (채고 → 멈칫 → 다시 가면 그 멈칫하는 데서 툭 끊겨 보인다)
+         돌림은 적게 둔다. 많이 돌릴수록 뒤쪽 귀퉁이가 왼쪽으로 뻗쳐서
+         화면 밖으로 나가는 데 그만큼 더 걸린다. */
+      const away = `translate(${distance * 1.6}px, ${-rise * 1.15}px) rotate(8deg)`;
+      const path = [
+        { transform: resumeFrom || 'translate(0px, 0px) rotate(0deg)' },
+        { transform: away }
+      ];
+      // 펼쳐지던 중에 접으면, 펼쳐진 만큼에서 시작해 전체 모습으로 되돌린 뒤 날린다
+      frames = path.map(frame => ({ ...frame, clipPath: full }));
+      if (wasOpening && resumeClip) frames[0].clipPath = resumeClip;
+      duration = resumeFrom ? 760 : 1020;
+      /* 처음부터 바로 움직이고(멈칫하지 않는다), 가운데에서 가장 빠르다.
+         끝의 완만한 구간은 이미 화면 밖이라 보이지 않는다 — 대신 그만큼
+         일찍 거리를 벌어 두는 셈이라, 사라지기 전에 여유 있게 빠져나간다. */
+      easing = 'cubic-bezier(.33,.12,.5,.82)';
+    }
+    const animation = panel.animate(frames, { duration, easing, fill: 'both' });
+    animation.opening = opening;
+    flagFlights.set(panel, animation);
+    animation.onfinish = () => {
+      if (flagFlights.get(panel) !== animation) return;
+      panel.classList.remove('flag-exiting');
+      flagFlights.delete(panel);
+      animation.cancel();
+    };
+  }
+
+  flagMotion.addEventListener('change', () => {
+    for (const animation of flagFlights.values()) animation.cancel();
+    flagFlights.clear();
+    infoPanels.forEach(panel => panel.classList.remove('flag-exiting'));
+  });
+
+  const selectMenu = button => {
+    panelToggles.forEach(toggle => {
+      const expanded = toggle === button;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      const panel = document.getElementById(toggle.getAttribute('aria-controls'));
+      if (panel.inert === expanded) {
+        if (flagMotion.matches) flyFlag(panel, expanded);
+        panel.inert = !expanded;
+      }
+    });
+    otherMenuButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    if (mobileMenu.matches) {
+      setMobileMenu(menuToggle.getAttribute('aria-expanded') === 'true');
+    }
+  };
+
+  const closeMenuPanel = () => {
+    const activeToggle = menu.querySelector('[aria-expanded="true"]');
+    if (!activeToggle) return;
+    selectMenu(null);
+    const target = mobileMenu.matches && menu.inert ? menuToggle : activeToggle;
+    target.focus({ preventScroll: true });
+  };
+
+  menu.addEventListener('click', e => {
+    const button = e.target.closest('button');
+    if (!button) {
+      if (mobileMenu.matches) closeMobileMenu();
+      return;
+    }
+    selectMenu(button.getAttribute('aria-expanded') === 'true' ? null : button);
+    if (!mobileMenu.matches) return;
+    const panelId = button.getAttribute('aria-controls');
+    if (panelId) document.getElementById(panelId).querySelector('.info-close').focus({ preventScroll: true });
+    else closeMobileMenu();
+  });
+  sky.querySelectorAll('.info-close').forEach(button => {
+    button.addEventListener('click', closeMenuPanel);
+  });
+
+  /* 꼬리는 yeon.html 에서 뺐다. 그 svg 가 없으면 꼬리에 관한 것은
+     만들지도, 계산하지도, 그리지도, 잡히지도 않는다.
+     마크업을 되살리면 아래 코드가 그대로 다시 돈다. */
+  const HAS_TAIL = !!document.getElementById('tail');
+
+  /* 조절값 --------------------------------------------------------- */
+  const CFG = {
+    /* 비행 */
+    /* 화면 안에서 흘러다니는 폭. 연이 한자리에 붙어 있으면 떠 있는 것처럼
+       안 보이지만, 너무 크면 가운데를 자꾸 비운다 */
+    roamX: 0.034,     // 화면 가로의 ±3.4% 안에서 흘러다닌다
+    roamY: 0.021,
+    roamZ: 90,        // 앞뒤로도 오가서 크기가 미묘하게 변한다
+    flow:  0.052,     // 궤적이 흘러가는 속도 (작을수록 느긋)
+
+    /* 손 */
+    holdTime: 0.085,  // 잡았을 때 손을 따라오는 시간 (짧을수록 딱 붙는다)
+    letGo:    2.6,    // 놓은 자리에서 제 궤적으로 돌아오는 시간 (길수록 느긋)
+    hoverScale: 1.045,
+
+    /* 커서가 올라가면 만지는 쪽으로 기운다 (letter.html 의 봉투와 같은 방식) */
+    touchLean: 0.055, // 커서 쪽으로 따라가는 거리 (연 폭 대비)
+    touchTiltX: 4.6,  // 위아래로 눌리는 각도 (도)
+    touchTiltY: 5.4,  // 좌우로 눌리는 각도
+    touchEase:  0.16, // 따라붙는 더딤
+
+    /* 꼬리를 원단처럼 집기 */
+    grabR:    340,    // 천에서 이만큼 안이면 집힌다 (꼬리 좌표 단위)
+    tailHold: 0.42,   // 천이 팽팽해진 뒤 연이 끌려오는 더딤
+    tailTug:  1,      // 팽팽해지면 천이 손끝에 닿을 때까지 연이 딸려온다
+    tailSpin: 0.3,    // 천을 끌 때는 연이 덜 돈다
+    tailFling: 80,    // 천을 놓을 때 남는 회전 기세 (도/초) — 팽이처럼 돌지 않게
+
+    /* 회전 — 바람이 정면으로 되돌린다 */
+    spinPerPx: 0.42,  // 가로로 1px 끌 때 돌아가는 각도
+    spinDecay: 0.62,  // 돌던 기세가 줄어드는 시간상수 (공기 저항)
+    faceTorque: 0.35,  // 정면으로 돌려놓는 힘 (과감쇠가 되도록 작게)
+
+    /* 자세 */
+    bank: 0.055,      // 가는 방향으로 눕는 정도 (px/s 당 도)
+    tilt: 0.035,
+    pitchBias: -13,    // 늘 살짝 숙여서 책 윗면(종이 단면)이 보이게
+
+    /* 바람결 — 가만히 있어도 천천히, 살짝씩 흔들린다 */
+    gustSlow:  0.19,   // 바람 세기가 바뀌는 빠르기
+    gustRate:  0.55,   // 흔들리는 빠르기 (한 번에 2~4초)
+    gustFloor: 0.45,   // 잔잔할 때도 남아 있는 움직임
+    gustEase:  0.42,   // 흔들림이 각도에 묻어나는 시간 (클수록 뭉근하다)
+    jitterX:   0.075,  // 연 폭 대비 흔들리는 폭
+    jitterY:   0.060,
+    lift:      0.055,  // 바람이 받치면 살짝 떠오른다 (연 폭 대비)
+    gustYaw:   4.6,    // 바람결에 기우는 각도 (도)
+    gustRoll:  5.2,
+    gustPitch: 3.0,
+    gustWind:  0.16,   // 같은 바람결이 꼬리에도 전해진다
+    holdCalm:  0.4,    // 손에 쥐고 있으면 덜 움직인다
+
+    /* 팔랑임 — 종이 한 장이 바람에 떠는 느낌. 가운데를 축으로 아주 얕게 */
+    flutRate: 3.0,     // 팔랑이는 빠르기 (한 번 오가는 데 1초 남짓)
+    flutYaw:  0.7,     // 좌우로 팔랑이는 각도 (도) — 휘는 결이 본체라 아주 조금만
+    flutRoll: 0.5,     // 비스듬히 떠는 각도
+
+    /* 바람·꼬리 */
+    windDir:  1,      // +1 = 왼쪽에서 오른쪽으로
+    ribPush:  1.70,   // 연줄(띠)이 바람에 밀리는 정도
+    ribWave:  1.80,   // 연줄이 물결치듯 휘청이는 정도
+
+    gravity:  3.0,
+    wind:     4.0,   // 끈이 가늘어 예전만큼 세게 밀 필요가 없다
+    flap:     2.6,
+    tailDrag: 0.085,
+    damp:     0.972,
+    zGain:    0.85,   // 앞뒤(z)로 펄럭이는 비중
+    zPull:    0.004,  // 너무 멀리 나가지 않게 당기는 힘
+    twist:    0.8     // 띠가 비틀리는 각도 (rad)
+  };
+
+  /* 꼬리 기하 — tail.svg 와 동일
+     끈 3가닥(x = 0 / 982 / 1964)에 자음이 420.31 간격으로 매달린다 */
+  const TAIL = {
+    len: 2772, svgW: 1964,
+    x: [0, 982, 1964],                 // 끈 위치 (연 왼끝 / 가운데 / 오른끝)
+    font: 748.19, first: 100, step: 420.31,
+    cols: [['ㄱ', 'ㄱ', 'ㄷ', 'ㅇ', 'ㅇ', 'ㅇ', 'ㅊ'],
+           ['ㄴ', 'ㅁ', 'ㅎ', 'ㅅ', 'ㅇ', 'ㅇ', 'ㅅ'],
+           ['ㅇ', 'ㅈ', 'ㅇ', 'ㅇ', 'ㅇ', 'ㅈ', 'ㅂ']]
+  };
+  const N    = 22;
+  const SEG  = TAIL.len / (N - 1);
+  const SVGNS = 'http://www.w3.org/2000/svg';
+
+  /* 부드러운 잡음 : 값 잡음 + fBm (사인 스택보다 자연스럽다) ------- */
+  const rnd = i => {
+    const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    return (x - Math.floor(x)) * 2 - 1;
+  };
+  const noise = (x, seed) => {
+    const i = Math.floor(x), f = x - i;
+    const u = f * f * f * (f * (f * 6 - 15) + 10);   // smootherstep : 꺾임이 없다
+    return rnd(i + seed * 97) * (1 - u) + rnd(i + 1 + seed * 97) * u;
+  };
+  const fbm = (x, seed) => noise(x, seed) * 0.62
+                         + noise(x * 2.03 + 11.3, seed + 3) * 0.26
+                         + noise(x * 4.11 + 7.7, seed + 6) * 0.12;
+
+  /* 바람 한 갈래 : 느린 두 겹만 쓴다. fbm 의 빠른 옥타브를 넣으면
+     잔떨림이 섞여 '오류 난 것처럼' 보인다. 자르지 않고 눌러서 -1~1 로. */
+  const gust = (x, seed) => {
+    const v = (noise(x, seed) * 0.78 + noise(x * 1.93 + 5.1, seed + 3) * 0.22) * 1.7;
+    return v / Math.sqrt(1 + v * v);
+  };
+
+  /* 돌풍 한 프레임치. 시각을 받는 함수라 '지난 시각의 같은 돌풍' 도 다시
+     구할 수 있다 — 줄연 칸마다 조금씩 늦게 도착한 같은 바람을 먹이려면
+     그게 필요하다. 맨 앞 연과 뒤 칸이 각자 제 잡음으로 떨면, 바람이 부는
+     순간에 같이 움찔하지 않아서 '바람' 으로 읽히지 않는다. */
+  const gustAt = t => {
+    if (reduce) return [0, 0];
+    const env = (CFG.gustFloor + (1 - CFG.gustFloor) * (0.5 + 0.5 * fbm(t * CFG.gustSlow, 21)))
+              * Math.sqrt(windGain);
+    return [gust(t * CFG.gustRate, 22) * env,
+            gust(t * CFG.gustRate * 1.83 + 4.4, 23) * env];
+  };
+
+  /* 임계 감쇠 평활 : 목표를 지나치지 않고 부드럽게 붙는다 ---------- */
+  const V = {};
+  const smooth = (cur, target, time, dt, key) => {
+    if (time <= 0) return target;
+    const w = 2 / time;
+    const x = w * dt;
+    const e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = cur - target;
+    const temp = ((V[key] || 0) + w * change) * dt;
+    V[key] = ((V[key] || 0) - w * temp) * e;
+    return target + (change + temp) * e;
+  };
+
+  /* 상태 ----------------------------------------------------------- */
+  const S = {
+    x: 0, y: 0, z: 0,            // 화면상의 현재 위치
+    offX: 0, offY: 0,            // 궤적에서 벗어난 양 (손으로 끌어낸 만큼)
+    vxs: 0, vys: 0,              // 다듬은 속도 (px/s) — 자세를 여기서 뽑는다
+    rotY: 0, vRotY: 0, rotZ: 0, rotX: 0,
+    jx: 0, jy: 0,                // 바람결에 흔들리는 양 (궤적·손과 섞지 않는다)
+    jYaw: 0, jRoll: 0, jPitch: 0,
+    open: false, sp: 0,          // 줄연을 펼쳤나 / 펼쳐진 정도
+    pick: -1,                    // 커서가 올라가 있는 뒤 연 (-1 = 없음)
+    hx: 0, hy: 0, hrx: 0, hry: 0, // 커서를 따라 만져지는 양
+    fYaw: 0, fRoll: 0, bflip: false, // 종이가 팔랑이는 양
+    cx: 0, cy: 0,                // 펼친 만큼 맨 앞 연이 비켜 주는 양
+    scale: 1, hover: false,
+    grab: null
+  };
+
+  let unit = 8, vw = 1200, vh = 800, kwPx = 200, lift = 0;
+  const measure = () => {
+    kwPx = kite.offsetWidth || 200;
+    // css 에서 연을 위로 올려 둔 양 (펼칠 때 그만큼 되돌려야 한다)
+    lift = (parseFloat(getComputedStyle(document.documentElement)
+             .getPropertyValue('--lift')) || 0) * kwPx * 1.4114;
+    unit = TAIL.svgW / Math.max(1, kite.offsetWidth);
+    vw = window.innerWidth;
+    vh = window.innerHeight;
+    measureTrain();
+  };
+
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+  /* 바깥 바람 — weather.js 가 실제 풍속을 알려 주면 그만큼 세게 분다.
+     weather.js 가 없거나 날씨를 못 받아 오면 1 로 남아, 지금까지와
+     똑같이 움직인다. 움직임을 줄이도록 설정한 기기에서는 쓰지 않는다.
+
+       잔잔(0km/h) 0.55배 — 보통(12km/h) 1배 — 거셈(35km/h↑) 1.9배 */
+  /* 받아 온 풍속(km/h)을 '바람 배수' 로 바꾼다. 아래 값들이 전부 여기에
+     매달려 있다 — 천이 펄럭이는 깊이, 연줄이 밀리고 휘청이는 정도,
+     연이 너울거리는 폭.
+       0km/h 0.45 · 6 0.77 · 12 1.08 · 25 1.77 · 40↑ 2.60 */
+  const windOf = w => (w ? clamp(0.45 + (w.wind || 0) / 19, 0.45, 2.6) : 1);
+
+  let windGain = 1, windWant = 1;
+  if (!reduce) {
+    /* 이미 받아 둔 날씨가 있으면 그걸로 시작한다 (불러오는 순서와 무관하게) */
+    if (window.WEATHER && window.WEATHER.now()) {
+      windWant = windGain = windOf(window.WEATHER.now());
+    }
+    window.addEventListener('sky:weather', e => { windWant = windOf(e.detail); });
+  }
+
+  /* 꼬리 : 3D verlet 줄 3가닥 -------------------------------------
+     마디마다 z 를 가진다. 바람이 결(접선) 둘레를 돌며 때리기 때문에
+     끈이 화면 안팎으로 넘실대고, 매달린 글자도 같이 뒤집힌다. */
+  const ropes = TAIL.x.map(x0 => {
+    const r = [];
+    for (let i = 0; i < N; i++)
+      r.push({ x: x0, y: i * SEG, z: 0, ox: x0, oy: i * SEG, oz: 0 });
+    return r;
+  });
+
+  // 가닥마다 끈 하나 + 글자 일곱
+  const strands = !HAS_TAIL ? [] : TAIL.x.map((x0, idx) => {
+    const g = document.getElementById('strand' + idx);
+    const line = document.createElementNS(SVGNS, 'path');
+    line.setAttribute('class', 'string');
+    g.appendChild(line);
+    const letters = TAIL.cols[idx].map(ch => {
+      const t = document.createElementNS(SVGNS, 'text');
+      t.setAttribute('class', 'letter');
+      t.textContent = ch;
+      g.appendChild(t);
+      return t;
+    });
+    return { line, letters };
+  });
+
+  // 그릴 때 구한 마디의 꼬리 좌표 (집을 자리를 찾을 때 그대로 쓴다)
+  const PR = ropes.map(() => Array.from({ length: N }, () => [0, 0]));
+
+  const stepRope = (rope, idx, t, wind, facing, dragX, dragY, pin, tip) => {
+    // 뿌리 두 점은 연에 붙어 있다
+    for (let i = 0; i < 2; i++) {
+      const p = rope[i];
+      p.x = TAIL.x[idx];  p.y = i * SEG;  p.z = 0;
+      p.ox = p.x;  p.oy = p.y;  p.oz = p.z;
+    }
+
+    for (let i = 2; i < N; i++) {
+      const p = rope[i], q = rope[i - 1];
+
+      if (i === pin) {                                  // 손끝에 집힌 자리
+        p.ox = p.x;  p.oy = p.y;  p.oz = p.z;           // 손의 속도를 그대로 갖는다
+        p.x  = tip[0];  p.y = tip[1];
+        continue;
+      }
+
+      const vx = (p.x - p.ox) * CFG.damp;
+      const vy = (p.y - p.oy) * CFG.damp;
+      const vz = (p.z - p.oz) * CFG.damp;
+      p.ox = p.x;  p.oy = p.y;  p.oz = p.z;
+
+      const s = i / (N - 1);
+      const grip = 0.06 + 0.94 * Math.pow(s, 1.25);     // 뿌리는 뻣뻣, 끝은 하늘하늘
+      const push = wind * CFG.wind * 0.95 * grip;
+
+      let fx = (push * CFG.windDir + dragX * Math.pow(s, 1.15)) * facing;
+      let fy = CFG.gravity * (1 - 0.2 * wind) + dragY * Math.pow(s, 1.15);
+      let fz = -p.z * CFG.zPull;                        // 너무 멀리 나가지 않게
+
+      // 결에 수직인 두 축 : a 는 화면 안, b 는 앞뒤
+      let tx = p.x - q.x, ty = p.y - q.y, tz = p.z - q.z;
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      tx /= tl;  ty /= tl;  tz /= tl;
+      let ax = ty, ay = -tx;
+      const al = Math.hypot(ax, ay) || 1;
+      ax /= al;  ay /= al;
+      const bx = -tz * ay, by = tz * ax, bz = tx * ay - ty * ax;
+
+      // 파동이 결 둘레를 돌면서 지나간다 → 앞뒤로도 펄럭인다
+      const beat = (Math.sin(t * 0.0039 - i * 0.92 + idx * 1.3)
+                  + 0.5 * Math.sin(t * 0.0076 - i * 1.62 + idx * 0.7))
+                 * CFG.flap * wind * (0.1 + 0.9 * Math.pow(s, 1.35));
+      const spin = t * 0.0015 - i * 0.5 + idx * 2.1;
+      const ca = Math.cos(spin), sa = Math.sin(spin) * CFG.zGain;
+
+      fx += (ax * ca + bx * sa) * beat;
+      fy += (ay * ca + by * sa) * beat;
+      fz += (            bz * sa) * beat;
+
+      p.x += vx + fx;  p.y += vy + fy;  p.z += vz + fz;
+    }
+
+    for (let k = 0; k < 5; k++) {                       // 길이 제약 (3D)
+      for (let i = 1; i < N - 1; i++) {
+        // 연에 붙은 뿌리와 손끝에 집힌 자리는 꿈쩍 않는다
+        const wa = (i <= 1 || i === pin) ? 0 : 1;
+        const wb = (i + 1 === pin) ? 0 : 1;
+        const sum = wa + wb;
+        if (!sum) continue;
+        const a = rope[i], b = rope[i + 1];
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        const d  = Math.hypot(dx, dy, dz) || 1;
+        const f  = (d - SEG) / d;
+        const ka = f * wa / sum, kb = f * wb / sum;
+        a.x += dx * ka;  a.y += dy * ka;  a.z += dz * ka;
+        b.x -= dx * kb;  b.y -= dy * kb;  b.z -= dz * kb;
+      }
+    }
+  };
+
+  /* 그리기 : 원근 투영 + 빛 --------------------------------------- */
+  const F = 2600, PCX = 982;                            // 초점거리 / 투영 중심
+  const LIGHT = [-0.33, -0.63, 0.70];                   // 왼쪽 위 앞에서 오는 빛
+
+  const proj = (x, y, z) => {
+    const s = F / (F - z);
+    return [PCX + (x - PCX) * s, y * s, s];
+  };
+
+  // 길이 L 지점의 위치와 결
+  const along = (rope, L) => {
+    const f = clamp(L / SEG, 0, N - 1.001);
+    const i = Math.floor(f), u = f - i;
+    const a = rope[i], b = rope[i + 1];
+    return {
+      i,
+      x: a.x + (b.x - a.x) * u,
+      y: a.y + (b.y - a.y) * u,
+      z: a.z + (b.z - a.z) * u,
+      tx: b.x - a.x, ty: b.y - a.y, tz: b.z - a.z
+    };
+  };
+
+  const drawStrand = (rope, idx, t) => {
+    const { line, letters } = strands[idx];
+
+    // 1) 끈
+    let d = '';
+    for (let i = 0; i < N; i++) {
+      const p = proj(rope[i].x, rope[i].y, rope[i].z);
+      PR[idx][i][0] = p[0];  PR[idx][i][1] = p[1];
+      d += (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1);
+    }
+    line.setAttribute('d', d);
+
+    // 2) 매달린 글자 : 끈을 따라 서고, 바람에 뒤집힌다
+    for (let k = 0; k < letters.length; k++) {
+      const L = TAIL.first + k * TAIL.step;
+      const a = along(rope, L);
+      const tl = Math.hypot(a.tx, a.ty, a.tz) || 1;
+      const tx = a.tx / tl, ty = a.ty / tl, tz = a.tz / tl;
+
+      // 종이 면의 방향 (결 둘레로 천천히 비틀린다)
+      let nx = ty, ny = -tx;
+      const nl = Math.hypot(nx, ny) || 1;
+      nx /= nl;  ny /= nl;
+      const bx = -tz * ny, by = tz * nx, bz = tx * ny - ty * nx;
+      const ph = Math.sin(t * 0.0013 - L * 0.0021 + idx * 1.7) * CFG.twist;
+      const cp = Math.cos(ph), sp = Math.sin(ph);
+
+      // 폭 방향 : 앞뒤로 돌면 화면에서 납작해진다 (뒤집히면 뒷면이 보인다)
+      const wx = nx * cp + bx * sp;
+      const wy = ny * cp + by * sp;
+      const wz =           bz * sp;
+
+      const [px, py, sc] = proj(a.x, a.y, a.z);
+      // 글자는 원본처럼 서 있고, 끈이 기운 만큼만 살짝 따라 기운다
+      const deg = Math.atan2(wy, wx) * 180 / Math.PI * 0.28;
+      const flat = Math.hypot(wx, wy);                  // 앞뒤로 돌수록 0 에 가까워짐
+      const size = TAIL.font * sc;
+
+      // 면 법선으로 밝기
+      const mx = ty * wz - tz * wy, my = tz * wx - tx * wz, mz = tx * wy - ty * wx;
+      const ml = Math.hypot(mx, my, mz) || 1;
+      const lam = Math.abs((mx * LIGHT[0] + my * LIGHT[1] + mz * LIGHT[2]) / ml);
+      const v = Math.round(34 + 46 * lam);
+
+      letters[k].setAttribute('transform',
+        `translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${deg.toFixed(1)}) scale(${flat.toFixed(3)} 1)`);
+      letters[k].setAttribute('font-size', size.toFixed(1));
+      letters[k].setAttribute('fill', `rgb(${v},${v},${v + 1})`);
+    }
+  };
+
+  /* 화면 ↔ 꼬리 좌표 ------------------------------------------------
+     꼬리는 3D 로 기울어 비치는 평면이라 단순 비례로는 어긋난다
+     (아래로 갈수록 20% 넘게 벌어진다). 네 모서리에 보이지 않는 점을
+     심어 두고 그 화면 위치로 사영변환 여덟 계수를 매 프레임 맞춘다. */
+  const tailSvg = document.getElementById('tail');
+  const cal = !HAS_TAIL ? [] :
+    [[0, 0], [TAIL.svgW, 0], [0, TAIL.len], [TAIL.svgW, TAIL.len]].map(([u, v]) => {
+    const r = document.createElementNS(SVGNS, 'rect');
+    r.setAttribute('x', u - 0.5);  r.setAttribute('y', v - 0.5);
+    r.setAttribute('width', 1);    r.setAttribute('height', 1);
+    r.setAttribute('fill', 'none');
+    tailSvg.appendChild(r);
+    return { el: r, u, v };
+  });
+
+  const solve = (A, b, n) => {                          // 가우스 소거
+    for (let i = 0; i < n; i++) {
+      let pv = i;
+      for (let r = i + 1; r < n; r++)
+        if (Math.abs(A[r][i]) > Math.abs(A[pv][i])) pv = r;
+      if (Math.abs(A[pv][i]) < 1e-12) return null;      // 연이 모로 서면 풀리지 않는다
+      if (pv !== i) {
+        const t = A[pv]; A[pv] = A[i]; A[i] = t;
+        const u = b[pv]; b[pv] = b[i]; b[i] = u;
+      }
+      for (let r = i + 1; r < n; r++) {
+        const f = A[r][i] / A[i][i];
+        if (!f) continue;
+        for (let c = i; c < n; c++) A[r][c] -= f * A[i][c];
+        b[r] -= f * b[i];
+      }
+    }
+    const x = new Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+      let v = b[i];
+      for (let c = i + 1; c < n; c++) v -= A[i][c] * x[c];
+      x[i] = v / A[i][i];
+    }
+    return x;
+  };
+
+  let H = null;
+  const calibrate = () => {
+    if (!HAS_TAIL) return false;
+    const A = [], b = [];
+    for (const c of cal) {
+      const r = c.el.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      A.push([x, y, 1, 0, 0, 0, -x * c.u, -y * c.u]);  b.push(c.u);
+      A.push([0, 0, 0, x, y, 1, -x * c.v, -y * c.v]);  b.push(c.v);
+    }
+    H = solve(A, b, 8);
+    return !!H;
+  };
+
+  const toCloth = (x, y) => {                           // 화면 → 꼬리 좌표
+    if (!H) return null;
+    const w = H[6] * x + H[7] * y + 1;
+    if (Math.abs(w) < 1e-9) return null;
+    return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
+  };
+
+  /* 천 위에서 집을 자리 찾기 : 끈에서 가장 가까운 마디 */
+  const tailHit = (x, y) => {
+    if (!HAS_TAIL) return null;                  // 잡을 꼬리가 없다
+    if (!calibrate()) return null;
+    const uv = toCloth(x, y);
+    if (!uv) return null;
+    const [u, v] = uv;
+    if (v < -TAIL.len * 0.1 || v > TAIL.len * 1.2) return null;
+    let best = null;
+    for (let r = 0; r < PR.length; r++) {
+      const P = PR[r];
+      for (let i = 1; i < N - 1; i++) {
+        const ax = P[i][0], ay = P[i][1];
+        const dx = P[i + 1][0] - ax, dy = P[i + 1][1] - ay;
+        const L2 = dx * dx + dy * dy || 1;
+        let t = ((u - ax) * dx + (v - ay) * dy) / L2;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const d = Math.hypot(ax + dx * t - u, ay + dy * t - v);
+        if (!best || d < best.d)
+          best = { rope: r, node: clamp(i + (t > 0.5 ? 1 : 0), 2, N - 1), d };
+      }
+    }
+    return best && best.d < CFG.grabR ? best : null;
+  };
+
+  /* 집은 자리를 손끝으로 끌고 간다.
+     줄 길이를 넘기면 더 늘어나지 않고, 넘긴 만큼 연이 딸려온다
+     (팽팽해진 천을 당기면 연이 끌려오는 것과 같다). */
+  const aimTail = () => {
+    const g = S.grab;
+    if (!calibrate()) return;
+    const uv = toCloth(g.cx, g.cy);
+    if (!uv) return;
+
+    const p  = ropes[g.rope][g.node];
+    const sc = F / (F - p.z);                           // 내가 준 원근을 되돌린다
+    let tx = PCX + (uv[0] - PCX) / sc, ty = uv[1] / sc;
+
+    const dx = tx - TAIL.x[g.rope], dy = ty - SEG;      // 연에 붙어 있는 자리에서
+    const d  = Math.hypot(dx, dy) || 1;
+    const lim = (g.node - 1) * SEG * 0.999;           // 줄이 닿는 끝까지
+    let ex = 0, ey = 0;
+    if (d > lim) {
+      ex = dx * (d - lim) / d;  ey = dy * (d - lim) / d;
+      tx -= ex;  ty -= ey;
+    }
+
+    // 모자란 만큼을 늘 '지금 자리 + 남은 거리' 로 둔다 → 당기는 동안
+    // 연이 계속 끌려오다가 천이 손끝에 닿으면 저절로 멎는다
+    g.tip = [tx, ty];
+    g.tx  = S.x + ex / unit * CFG.tailTug;
+    g.ty  = S.y + ey / unit * CFG.tailTug;
+  };
+
+  /* 책에 드는 빛 : 면의 법선을 연의 자세로 돌려 밝기를 구한다 ----- */
+  const DEG = Math.PI / 180;
+  const faces = [
+    ['.face.front', 0, 0,  1],
+    ['.face.back',  0, 0, -1],
+    ['.spine',     -1, 0,  0],
+    ['.fore',       1, 0,  0],
+    ['.cap-top',    0, -1, 0],
+    ['.cap-bot',    0,  1, 0]
+  ].map(([sel, x, y, z]) => ({ sel, el: kite.querySelector(sel), n: [x, y, z] }))
+   .filter(f => f.el);
+
+  const lightFaces = (rx, ry, rz) => {
+    const sx = Math.sin(rx * DEG), cx = Math.cos(rx * DEG);
+    const sy = Math.sin(ry * DEG), cy = Math.cos(ry * DEG);
+    const sz = Math.sin(rz * DEG), cz = Math.cos(rz * DEG);
+    for (const f of faces) {
+      const [x0, y0, z0] = f.n;
+      const x1 = cz * x0 - sz * y0, y1 = sz * x0 + cz * y0, z1 = z0;   // Rz
+      const x2 = cy * x1 + sy * z1, y2 = y1, z2 = -sy * x1 + cy * z1;  // Ry
+      const y3 = cx * y2 - sx * z2, z3 = sx * y2 + cx * z2;            // Rx
+      const lam = Math.max(0, x2 * LIGHT[0] + y3 * LIGHT[1] + z3 * LIGHT[2]);
+      f.el.style.setProperty('--b', (0.825 + 0.25 * lam).toFixed(3));
+    }
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* 줄연 : 눌러서 펼치면 연들이 한 줄에 이어 달린다                        */
+  /* ------------------------------------------------------------------ */
+
+  const train = document.getElementById('train');
+
+  // poster2·3 은 원본에 7000px 짜리 비트맵이 박혀 있어 웹용으로 줄인 사본을 쓴다
+  // 맨 끝의 backcover 는 책 뒤표지다. 줄연의 마지막 칸으로 달린다.
+  const POSTERS = ['yeon/poster1.svg', 'yeon/poster2_web.svg', 'yeon/poster3_web.svg',
+                   'yeon/poster4.svg', 'yeon/poster5.svg', 'yeon/poster6.svg',
+                   'yeon/poster7.svg', 'backcover.svg'];
+
+  // tail1~7 : 모두 폭 20.7 짜리 띠 두 줄이고 색만 다르다 (6번은 가로 그라데이션)
+  // 'none' = 띠도 설명창도 없는 칸 (뒤표지)
+  const RIBCOL = ['#72bf44', '#939598', '#fded06', '#ed1558', '#f173ac', null, '#fff8a5',
+                  'none'];
+  const RIBGRAD = [['0', '#8bd7f8'], ['.14', '#7fcef3'], ['.39', '#61b9e6'],
+                   ['.71', '#3197d2'], ['1', '#0074be']];
+  const RIB = { w: 210.59, h: 257.59, bw: 20.7, x: [0, 189.89] };
+  const PERSP = 1500;                                 // yeon.css 의 perspective 와 같게
+  const RN = 9, RSEG = RIB.h / (RN - 1);
+  const RIM = 2;            // 띠를 천 끝에서 들여 두는 몫 (폭의 1%)
+
+  const CAR = {
+    /* 한 장이 나가는 시간과 다음 장이 따라 나가는 간격.
+       둘을 합친 SPAN 이 펼침 전체 길이다 (= open + stagger × 7).
+         0.85 + 0.07  → 1.34초. 처음 눌렀을 때 훅 하고 터져 나왔다
+         1.25 + 0.105 → 1.99초. 지금 값. 같은 비율로 늘려서 장 사이의
+                        리듬은 그대로 두고 속도만 느긋해졌다 */
+    open:   1.25,   // 한 장이 튀어 나가는 시간 (초)
+    /* 접힘은 펼침보다 조금 느긋하게 두던 값(0.74)인데, 펼침을 늘리면서
+       그대로 두면 접는 데 2.7초가 걸려 답답하다. 예전 접힘 길이(1.8초)에
+       가깝게 되돌린다 */
+    closeRate: 0.95, // 펼침 대비 접힘 재생 속도
+    settle: 0.55,   // 다 접힌 뒤 늦게 따라오는 칸들을 거두는 시간 (초)
+    reel:   0.18,   // 그 동안 줄을 바투 당기는 정도 (작을수록 바짝 당긴다)
+    stagger: 0.105, // 다음 장이 따라 나가는 간격
+    /* 칸마다 '바로 앞 칸' 을 쫓아간다. 더딤이 칸마다 쌓이므로, 이 값이
+       크면 머리만 달아나고 뒤쪽은 제자리에 남는다 — 줄로 이어진 게
+       아니라 따로 노는 종이처럼 보인다. 팽팽한 줄에 꿰인 것처럼 보이려면
+       머리에서 꼬리까지 전해지는 데 0.4초쯤이면 된다.
+         0.12 + 0.090 → 꼬리까지 3.5초 (3번 칸부터 아예 안 따라왔다)
+         0.026 + 0.006 → 꼬리까지 0.38초 (줄이 팽팽하게 끌려온다) */
+    lag:    0.026,  // 바로 앞 칸을 따라가는 더딤
+    lagAdd: 0.006,  // 한 칸 뒤로 갈 때마다 더 늦어지는 양
+    sway:   0.16,   // 연마다 제멋대로 흔들리는 정도
+    pickScale: 1.07,// 호버하면 눌러보라는 듯 살짝 커진다
+    flutRate: 1.8,  // 포스터가 팔랑이는 빠르기
+    /* 팔랑이는 각도. 실제로는 아래 tiltCap(앞뒤 칸을 안 뚫는 한계)이
+       더 좁게 묶으므로, 여기는 그 한계까지 열어 두는 값이면 된다.
+         1.1 → 맨 앞 연은 2~4도씩 기우는데 뒤 칸은 1도도 안 움직여서
+               혼자 뻣뻣해 보였다 */
+    flutTilt: 3.6,
+    stepX:  0.58,   // 한 칸 간격 (연 폭 대비)
+    stepY: -0.47,
+    zHead:  0.95,   // 맨 앞 연 뒤로 물러나는 깊이 (연 폭 대비)
+    zStep:  0.13    // 그 뒤로 한 장씩 더 물러나는 깊이
+  };
+
+
+  const cars = POSTERS.map((src, i) => {
+    const bare = RIBCOL[i] === 'none';          // 뒤표지 : 띠 없음, 눌러도 설명 없음
+
+    const el = document.createElement('div');
+    el.className = 'car';
+    // 앞 번호가 뒤 번호를 덮고, 마지막 뒤표지는 항상 맨 아래에 둔다.
+    el.style.zIndex = String(POSTERS.length - i);
+
+    const img = document.createElement('img');
+    img.className = 'sheet';
+    img.alt = '';
+    img.draggable = false;
+    img.dataset.src = src;
+    el.appendChild(img);
+
+    if (bare) {
+      train.appendChild(el);
+      return { el, img, ribs: [], bare: true, x: 0, y: 0, z: 0, rotZ: 0,
+               hov: 1, fx: 0, fy: 0, seed: i * 7.31 };
+    }
+
+    let fill = RIBCOL[i];
+    let defs = null;
+    if (!fill) {                                      // 6번 꼬리는 그라데이션
+      defs = document.createElementNS(SVGNS, 'defs');
+      const lg = document.createElementNS(SVGNS, 'linearGradient');
+      lg.setAttribute('id', 'ribGrad');
+      lg.setAttribute('x1', '0');  lg.setAttribute('x2', '1');
+      for (const [o, c] of RIBGRAD) {
+        const st = document.createElementNS(SVGNS, 'stop');
+        st.setAttribute('offset', o);  st.setAttribute('stop-color', c);
+        lg.appendChild(st);
+      }
+      defs.appendChild(lg);
+      fill = 'url(#ribGrad)';
+    }
+
+    /* 띠는 한 가닥마다 따로 <svg> 를 쓴다. 연이 펄럭이면 띠가 매달린
+       자리도 같이 출렁이는데(아래 ribWarp), 그 양이 왼쪽 가닥과 오른쪽
+       가닥이 서로 달라서 — 결이 가로로 흐르니까 — 한 면에 같이 올려
+       두면 한쪽은 반드시 어긋난다. */
+    const ribs = RIB.x.map((x0, k) => {
+      const svg = document.createElementNS(SVGNS, 'svg');
+      svg.setAttribute('class', 'rib');
+      svg.setAttribute('viewBox', `0 0 ${RIB.w} ${RIB.h}`);
+      if (!k && defs) svg.appendChild(defs);
+      const path = document.createElementNS(SVGNS, 'path');
+      path.setAttribute('fill', fill);
+      svg.appendChild(path);
+      el.appendChild(svg);
+      const cx = x0 + RIB.bw / 2, rope = [];
+      for (let n = 0; n < RN; n++)
+        rope.push({ x: cx, y: n * RSEG, ox: cx, oy: n * RSEG });
+      return { svg, path, rope, cx };
+    });
+    train.appendChild(el);
+    return { el, img, ribs, bare: false, x: 0, y: 0, z: 0, rotZ: 0, hov: 1,
+             fx: 0, fy: 0, seed: i * 7.31 };
+  });
+
+  /* 포스터는 무거우니 첫 화면을 방해하지 않게 한가해질 때 받아 둔다 */
+  const pageMode = document.getElementById('pageMode');
+  pageMode.addEventListener('click', () => {
+    const textMode = pageMode.getAttribute('aria-checked') !== 'true';
+    pageMode.setAttribute('aria-checked', String(textMode));
+    cars.forEach(({ img, bare }, index) => {
+      if (!bare) img.src = textMode ? `yeon/booktext${index + 1}.svg` : POSTERS[index];
+    });
+  });
+
+  let posted = false;
+  const loadPosters = () => {
+    if (posted) return;
+    posted = true;
+    for (const c of cars) c.img.src = c.img.dataset.src;
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(loadPosters, { timeout: 4000 });
+  else setTimeout(loadPosters, 2500);
+
+  /* 간격 : 화면 안에 다 들어오도록 방향은 두고 크기만 줄인다 */
+  let stepX = 0, stepY = 0, zHead = 0, zStep = 0, tiltCap = 0, yawCap = 0, pitchCap = 0;
+  /* 맨 앞 연이 화면 밖으로 나가지 않게 줄 전체를 좁혀 쓸 때가 있다.
+     그때 실제로 쓰는 간격 (stepX/stepY 에 squeeze 를 곱한 값) */
+  let stepXe = 0, stepYe = 0, squeeze = 1;
+  let mobilePan = 0, displayedPan = 0;
+  const measureTrain = () => {
+    const n = cars.length;
+    const idealX = CAR.stepX * kwPx, idealY = -CAR.stepY * kwPx;
+    const roomX = Math.max(60, vw * 0.88 - kwPx);
+    const roomY = Math.max(60, vh * 0.88 - kwPx * 1.41 * 1.15);
+    // 가로·세로 각각 남는 만큼 벌린다. 다만 너무 납작해지지 않게 바닥을 둔다.
+    const kx = Math.min(1, roomX / (idealX * n));
+    const ky = Math.max(Math.min(1, roomY / (idealY * n)), kx * 0.38);
+    stepX = idealX * kx;
+    stepY = vw <= 760 ? -kwPx * .76 : -idealY * ky;
+    if (vw > 760) mobilePan = 0;
+    stepXe = stepX;  stepYe = stepY;
+    // 맨 앞 연은 두께와 기울기가 있어 그만큼은 비켜 줘야 안 닿는다
+    zHead = CAR.zHead * kwPx;
+    zStep = CAR.zStep * kwPx;
+
+    /* 기울이면 종이 끝이 앞뒤로 삐져나온다. 그 양이 칸 사이 깊이 간격을
+       넘으면 서로 뚫고 들어간다.
+       다만 좌우로 도는 것(yaw)은 '폭의 절반' 만, 앞뒤로 눕는 것(pitch)은
+       '높이의 절반' 만 앞으로 나온다. 둘을 더한 거리 하나로 묶어 버리면
+       좌우 회전이 실제 필요한 것보다 2 배 넘게 눌린다 — 맨 앞 연은 5 도씩
+       도는데 뒤 칸만 2 도에 묶여 혼자 뻣뻣해 보이던 까닭이다.
+       축마다 제 거리로 묶되 예산을 0.22 씩만 써서, 마주 보고 기운 두 칸을
+       합쳐도(0.22 × 2) 간격의 0.88 배 안에 들게 남겨 둔다. */
+    const budget = zStep * 0.22;
+    yawCap   = Math.min(CAR.flutTilt,
+                        Math.asin(Math.min(1, budget / (kwPx * 0.5))) * 180 / Math.PI);
+    pitchCap = Math.min(CAR.flutTilt,
+                        Math.asin(Math.min(1, budget / (kwPx * 1.41 * 0.5))) * 180 / Math.PI);
+    tiltCap = Math.min(yawCap, pitchCap);
+
+    // 접혀 있는 동안에도 제 깊이에 가 있게 해 둔다 (첫 프레임부터 순서가 맞게)
+    for (let i = 0; i < cars.length; i++) cars[i].z = -(zHead + zStep * i);
+  };
+
+  /* 펼치기 / 접기 */
+  const SPAN = CAR.open + CAR.stagger * (cars.length - 1);
+  const easeOut = p => 1 - Math.pow(1 - p, 3);
+  let hintTimer = 0;
+  let zoom = 1, targetZoom = 1, cameraDepth = 0;
+
+  const toggleTrain = () => {
+    S.open = !S.open;
+    if (!S.open) targetZoom = 1;
+    pageMode.hidden = !S.open;
+    if (S.open) {
+      if (menu.querySelector('[aria-expanded="true"]')) selectMenu(null);
+      loadPosters();
+      train.classList.add('live');                  // 이때만 포스터를 레이어로
+      aimCenter();                                  // 펴지기 전에 가운데를 잡아 둔다
+    }
+    hint.textContent = S.open ? '앞 연을 잡고 움직여보세요' : '눌러서 펼쳐보세요';
+    hint.classList.remove('gone');
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => hint.classList.add('gone'), 4500);
+  };
+
+  /* 띠 한 줄 : 바람에 날리고 결 둘레로 비틀린다 */
+  const stepRib = (r, t, wind, i, k) => {
+    r.rope[0].x = r.cx;  r.rope[0].y = 0;
+    r.rope[0].ox = r.cx; r.rope[0].oy = 0;
+
+    for (let n = 1; n < RN; n++) {
+      const p = r.rope[n], q = r.rope[n - 1];
+      const vx = (p.x - p.ox) * 0.955, vy = (p.y - p.oy) * 0.955;
+      p.ox = p.x;  p.oy = p.y;
+
+      const s = n / (RN - 1);
+      /* 뿌리(연 밑동)는 바람을 거의 받지 않는다. 여기가 밀리면 띠가 연
+         아래에서 곧장 옆으로 튀어 나가, 매달린 게 아니라 떨어져 나간
+         것처럼 보인다. 아래로 내려갈수록 바람을 온전히 받아 크게 난다. */
+      const grip = 0.02 + 0.98 * Math.pow(s, 1.9);
+      let fx = wind * CFG.ribPush * grip * CFG.windDir;
+      /* 바람이 세다고 무게까지 가벼워지면 띠가 밑동에 붙어 있지 못하고
+         떠오른다. 가벼워지는 몫에 뚜껑을 씌운다. */
+      let fy = 4.2 * (1 - 0.12 * Math.min(wind, 1.4));
+
+      let tx = p.x - q.x, ty = p.y - q.y;
+      const tl = Math.hypot(tx, ty) || 1;
+      const beat = Math.sin(t * 0.0041 - n * 1.02 + i * 1.7 + k * 2.3)
+                 * CFG.ribWave * wind * grip;
+      fx += ( ty / tl) * beat;
+      fy += (-tx / tl) * beat;
+
+      p.x += vx + fx;  p.y += vy + fy;
+    }
+
+    for (let it = 0; it < 3; it++) {
+      for (let n = 0; n < RN - 1; n++) {
+        const a = r.rope[n], b = r.rope[n + 1];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const f = (d - RSEG) / d;
+        if (n === 0) { b.x -= dx * f;  b.y -= dy * f; }
+        else {
+          a.x += dx * f * 0.5;  a.y += dy * f * 0.5;
+          b.x -= dx * f * 0.5;  b.y -= dy * f * 0.5;
+        }
+      }
+    }
+  };
+
+  const drawRib = (r, t, i, k, spread, warp, fitK, fitShift) => {
+    /* 포개져 있을 때도 띠는 표지의 양 끝에 매달려 있어야 한다.
+
+       칸은 접혀 있는 동안에도 표지보다 한참 뒤(NEAR)에 서 있다. 눌렀을 때
+       훅 다가오지 않게 하려고 그렇게 둔 건데, 그만큼 원근으로 작게 찍힌다 —
+       재 보니 맨 앞 칸이 표지의 88%, 맨 뒤 칸은 80% 였다. 띠는 제 칸의
+       양 끝에 매달려 있으니, 화면에서는 표지 가장자리보다 6~10% 씩 안으로
+       들어와 앉는다. 칸 일곱의 띠가 모두 그렇게 들어와서 '가운데로 모여
+       있는' 것으로 보이던 까닭이다.
+
+       그래서 접혀 있는 동안에는 매단 자리를 표지와 같은 폭으로 보이도록
+       바깥으로 민다 (fitK·fitShift — 표지와 이 칸의 화면 배율 비).
+       다 펼쳐지면 (1 - spread) 가 0 이라 제 자리 그대로다. */
+    const mid = RIB.w / 2;
+    const foldedX = mid + (r.cx - mid) * fitK + fitShift;
+    /* 띠는 천의 양 끝에 딱 붙어 있다. 다만 꼭 끝에 맞춰 두면 원근 때문에
+       한두 픽셀씩 옆으로 비어져 나오는 프레임이 생긴다 (재 보니 0.8~1.6px).
+       그 한 줄이 천 밖으로 나오는 순간 띠 머리가 드러나 연에서 떨어져
+       나온 것처럼 보이므로, 그만큼만 — 폭의 1% — 안으로 들여 둔다. */
+    const offset = (foldedX - r.cx) * (1 - spread) + (k === 0 ? RIM : -RIM);
+    /* 연이 펄럭이는 만큼 띠도 통째로 따라간다. 매달린 자리가 어디로
+       갔는지는 포스터를 그리는 메시와 똑같은 식으로 구한다 — 깊이(z)
+       까지 같이 줘야 원근까지 맞아서, 뒤쪽 칸에서도 안 뜬다.
+       결은 띠 한가운데가 아니라 '바깥쪽 모서리' 에서 읽는다. 한가운데에서
+       읽으면 바로 그 바깥 모서리가 천 끝과 어긋나는데, 어긋나는 몫을
+       안쪽 모서리로 옮겨 두면 거기는 천 속으로 20 넘게 물려 있어 안 보인다. */
+    let tilt = 0;
+    if (warp) {
+      const w = warp(((k === 0 ? 0 : RIB.w) + offset) / RIB.w);
+      r.svg.style.transform = `translate3d(0,${w.rise.toFixed(2)}px,${w.depth.toFixed(2)}px)`;
+      tilt = w.tilt;
+    } else if (r.svg.style.transform) {
+      r.svg.style.transform = '';
+    }
+    if (r.svg.style.transformOrigin) r.svg.style.transformOrigin = '';
+    /* 천이 기운 만큼 띠도 기운다. 축은 '매달린 그 점' 이다.
+       다만 천 속으로 물려 둔 윗마디(y < 0)까지 같이 돌리면 안 된다 —
+       24 만큼 올라가 있어서, 10도만 기울어도 모서리가 천 옆구리 밖으로
+       4 (폭의 2%) 나 비어져 나온다. 바깥쪽 띠는 천 끝에 딱 붙여 둔
+       터라 그 길로 띠 머리가 드러나고, 머리가 보이는 순간 띠는 연에서
+       뚝 떨어져 나온 것처럼 보인다 (재 보니 거센 바람에 다섯 칸 중
+       한두 칸이 매 프레임의 절반 가까이 그랬다).
+       그래서 돌리는 건 천 아래로 나온 몫뿐이고, 물려 둔 몫은 거기서
+       곧게 위로만 세운다. 어차피 천에 가려 보이지 않는 자리다. */
+    const rad = tilt * Math.PI / 180, cs = Math.cos(rad), sn = Math.sin(rad);
+    const ax = r.cx + offset;
+    const spin = (x, y) => {
+      const d = x - ax, h = y > 0 ? y : 0;
+      return [(ax + d * cs - h * sn).toFixed(1), (d * sn + h * cs + (y - h)).toFixed(1)];
+    };
+    const halfWidth = RIB.bw / 2;
+    let left = '';
+    const right = [];
+    for (let n = 0; n < RN; n++) {
+      const a = r.rope[Math.max(0, n - 1)], b = r.rope[Math.min(RN - 1, n + 1)];
+      let tx = b.x - a.x, ty = b.y - a.y;
+      const tl = Math.hypot(tx, ty) || 1;
+      // Keep the entire top edge flat at the seam, then let the fabric twist.
+      const freedom = clamp(n / 3, 0, 1);
+      const nx = 1 + (ty / tl - 1) * freedom, ny = -tx / tl * freedom;
+      // 비틀리면 화면에서 납작해진다 → 천이 뒤집히는 느낌
+      const twist = 0.26 + 0.74 * Math.abs(Math.cos(t * 0.0016 - n * 0.52 + i * 1.3 + k * 2.1));
+      const w = halfWidth * (1 + (twist - 1) * freedom);
+      const p = r.rope[n];
+      // 맨 윗마디는 연 밑동 안쪽까지 물려 둔다 (연이 휘고 기울어도 틈이 안 뜬다)
+      const x = p.x + offset, y = p.y - 24 * (1 - freedom);
+      left += (n ? 'L' : 'M') + spin(x + nx * w, y + ny * w).join(',');
+      right.push(spin(x - nx * w, y - ny * w).join(','));
+    }
+    r.path.setAttribute('d', left + 'L' + right.reverse().join('L') + 'Z');
+  };
+
+  /* 다 펼쳤을 때 줄 전체가 화면 한가운데 오게 맞춘다.
+
+     칸마다 깊이가 달라 원근으로 크기가 다르고, 저마다 기울어 있기까지 해서
+     어디까지가 '전체' 인지는 계산으로 딱 떨어지지 않는다. 그래서 실제로
+     그려진 범위를 이따금 재서 어긋난 만큼 되민다.
+     연이 흘러다니는 몫(roam)은 빼고 재므로, 한가운데에 묶여 버리지 않고
+     여전히 제 궤적대로 떠다닌다. */
+  /* 보정은 목표(midTX·midTY)로 두고, 그림에는 매 프레임 조금씩 흘려
+     넣는다. 예전처럼 잰 자리에서 바로 더해 버리면 0.45 초 간격으로 한
+     걸음씩 '툭, 툭' 들어가는 게 그대로 보인다. */
+  /* 표지가 지금 어떻게 휘어 있는지. 띠(연꼬리)가 그 결을 타고 같이
+     움직이려면 알아야 한다 (접혀 있을 때는 띠가 표지에 매달려 있다). */
+  let coverWave = null;
+
+  let midX = 0, midY = 0, midTX = 0, midTY = 0, midAt = 0, steadyAt = 0;
+
+  const recenter = now => {
+    if (vw <= 760 || zoom !== 1) return;
+    /* 아직 펼쳐지는 중에 재면 안 된다. 재는 사이에도 줄이 자라고 있어서
+       가운데가 계속 옮겨 가는데, 그 움직이는 과녁을 쫓아가며 되밀면
+       그림 전체가 좌우로 출렁인다 — 재 보니 맨 뒤 칸이 1162 → 929 →
+       1053 px 로 오갔다. ('훅 나갔다가 제자리를 찾아가는' 게 이것이다)
+       그래서 다 펴지고 줄이 멎은 뒤에야 잰다. 그때 필요한 보정은 20px
+       안팎이라 눈에 띄지 않고, 한 번 구한 값은 그대로 남으므로 다음에
+       펼칠 때는 처음부터 맞은 자리로 날아간다. */
+    if (S.sp < 1) { steadyAt = 0; return; }
+    if (!steadyAt) { steadyAt = now; return; }
+    if (now - steadyAt < 500 || now - midAt < 450) return;
+    midAt = now;
+
+    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+    const add = el => {
+      const q = el.getBoundingClientRect();
+      if (!q.width) return;
+      if (q.left   < l) l = q.left;
+      if (q.right  > r) r = q.right;
+      if (q.top    < t) t = q.top;
+      if (q.bottom > b) b = q.bottom;
+    };
+    add(kite);                                      // 맨 앞 연
+    for (const c of cars) add(c.el);                // 포스터와 뒤표지
+    if (!isFinite(l)) return;                       // 아직 아무것도 안 그려졌다
+
+    // 띠(꼬리 리본)는 넣지 않는다 — 넣으면 그림이 화면 위로 밀려 올라간다
+    /* ↓ 여기 숫자가 '자리를 찾아가며 앞뒤로 오가는 정도' 다.
+         0.8  처음에 넣었던 값 — 눈에 띄게 왔다갔다 한다
+         0.6  그 다음 값 — 한두 번 가볍게 오간다
+         0.3  지금 값 — 거의 안 오가고 한 번에 다가간다
+         0.15 아예 안 오가는 대신 느릿느릿 기어간다 */
+    /* 상한을 둔다. 줄을 좁히면(squeeze) 그림이 움직이고, 그러면 이 보정이
+       또 커지고, 그래서 더 좁혀지는 되먹임이 생긴다. 그냥 두면 보정값이
+       한없이 커지면서(재 보니 -202 → -418) 결국 표지가 화면 밖으로 나간다. */
+    const cap = vw * 0.25;
+    midTX = clamp(midTX - 0.8 * ((l + r) / 2 - vw / 2 - (S.x + S.jx)), -cap, cap);
+    midTY = clamp(midTY - 0.8 * ((t + b) / 2 - vh / 2 - (S.y + S.jy)), -vh * 0.25, vh * 0.25);
+  };
+
+  /* 줄 전체를 화면에 맞춰 좁히는 계산 (아래 프레임 쪽과 aimCenter 가 같이 쓴다).
+     맨 앞 연이 화면 밖으로 나가지 않게 한계선을 두되, 한계에 '턱' 부딪히지
+     않도록 65% 부터는 완만히 다가가게 한다. 넘친 비율만큼 칸 간격도 같이
+     줄여 줄 전체를 좁게 편다 (앞만 당기면 간격이 벌어져 어색하다). */
+  const fitLine = mid => {
+    const edgeX = Math.max(60, vw / 2 - kwPx * 0.62 - vw * CFG.roamX);
+    const wantX = -stepX * cars.length * 0.5 + mid;
+    const KNEE = 0.65;
+    const ratio = Math.abs(wantX) / edgeX;
+    let holdX = wantX;
+    if (ratio > KNEE) {
+      const t = (ratio - KNEE) / (1 - KNEE);
+      holdX = Math.sign(wantX) * edgeX * (KNEE + (1 - KNEE) * t / (1 + t));
+    }
+    return { wantX, squeeze: wantX ? holdX / wantX : 1 };
+  };
+
+  /* 펼치기 전에 '다 펼친 자리' 를 미리 셈해 가운데 보정을 잡아 둔다.
+     다 편 뒤에 재서 되미는 방식은, 그 보정이 들어오는 동안 그림이 옆으로
+     미끄러진다 (재 보니 85px). 미리 잡아 두면 줄이 처음부터 제 가운데를
+     향해 펴지므로, 다 펴진 뒤에 자리를 찾아갈 일이 없다.
+     칸이 기운 각도는 넣지 않은 어림이라 20px 안쪽이 남는데, 그건 멎은 뒤
+     recenter 가 소리 없이 다듬는다. */
+  const aimCenter = () => {
+    if (vw <= 760 || zoom !== 1 || !cars.length) return;
+    const n = cars.length, coverH = kwPx * 1.4170, sheetH = kwPx * 1.41033;
+    for (let pass = 0; pass < 3; pass++) {       // 보정 → 좁힘 → 보정
+      const fit = fitLine(midTX);
+      const sx = stepX * fit.squeeze, sy = stepY * fit.squeeze;
+      let px = fit.wantX * fit.squeeze;          // 다 펼쳤을 때 표지가 설 자리
+      let py = -stepY * n * 0.5 * fit.squeeze + lift + midTY * fit.squeeze;
+      let pw = 1;
+      let l = px - kwPx / 2, r = px + kwPx / 2, t = py - coverH / 2, b = py + coverH / 2;
+      for (let i = 0; i < n; i++) {
+        const wide = 1 + (zHead + zStep * i) / PERSP;
+        px = (px / pw + sx) * wide;
+        py = (py / pw + sy) * wide;
+        pw = wide;
+        const mag = 1 / wide;                    // 뒤로 물러난 만큼 작아 보인다
+        l = Math.min(l, px - kwPx * mag / 2);  r = Math.max(r, px + kwPx * mag / 2);
+        t = Math.min(t, py - sheetH * mag / 2); b = Math.max(b, py + sheetH * mag / 2);
+      }
+      midTX = clamp(midTX - (l + r) / 2, -vw * 0.25, vw * 0.25);   // 화면 한가운데가 0
+      midTY = clamp(midTY - (t + b) / 2, -vh * 0.25, vh * 0.25);
+    }
+    midX = midTX;  midY = midTY;        // 아직 접혀 있어 보이지 않으니 바로 반영
+  };
+
+  /* 줄연 한 프레임 : 맨 앞 연 뒤로 한 칸씩, 앞을 따라가며 */
+  let shutT = 0;                                    // 다 접힌 뒤 기다린 시간
+  const stepTrain = (now, T, dt, wind, hx, hy, rx, ry, rz) => {
+    if (S.sp <= 0 && !S.open) {
+      /* 접는 동작은 끝났어도 뒤쪽 칸들은 아직 날아 들어오는 중이다.
+         (연이 늘 흔들리므로 '다 닿았다' 는 순간은 오지 않는다 —
+          가장 늦은 칸이 따라올 만큼만 더 그려 주고 끈다.)
+         바로 꺼 버리면 날아 들어오던 포스터가 공중에서 뚝 사라진다. */
+      shutT += dt;
+      if (shutT > CAR.settle && train.classList.contains('live')) {
+        train.classList.remove('live');             // 접혀 있으면 레이어도 놓아준다
+      }
+    } else {
+      shutT = 0;
+    }
+
+    /* 줄에 꿰인 연들은 같은 바람을 맞는다. 다만 그 바람이 줄을 타고
+       한 칸씩 늦게 뒤로 전해진다 — 맨 앞 연이 먼저 기울고 그 다음 칸이,
+       또 그 다음 칸이 차례로 따라 기운다. 칸마다 제 잡음만 쓰면 서로
+       아무 상관 없이 떨어서 '한 줄에 꿰여 있다' 는 느낌이 사라진다. */
+    const gustLevel = clamp((windGain - .45) / 2.15, 0, 1);   // 0 잔잔 ~ 1 거셈
+    const swayGain = .55 + 2.7 * gustLevel;   // 바람이 셀수록 크게 흔들린다
+    const flutGain = .45 + .55 * gustLevel;   // 포스터가 팔랑이는 폭도 같이
+    /* 한 칸 뒤로 전해지는 데 걸리는 시간(초).
+       이 값만 키워서는 소용이 없다 — 흔들림이 느릿한 물결이면 0.1초쯤
+       늦어 봐야 눈에 안 띈다. 그래서 '천천히 오가는 흐름' 위에 '빠르게
+       훑고 가는 돌풍' 을 따로 얹고, 늦는 건 둘 다에 걸어 둔다. */
+    const RELAY = .16;
+
+    /* 포스터를 그리는 메시가 쓰는 것과 똑같은 결의 세기. 같은 프레임의
+       같은 T·wind 로 다시 구하므로 값이 어긋날 일이 없다. */
+    const meshOn = train.classList.contains('has-mesh');
+    const wavePower = Math.min(2.55, (.55 + .75 * wind) * .9 * (.5 + .8 * gustLevel));
+
+    let px = hx, py = hy, psx = 0, psy = 0, pw = 1;   // pw : 앞 칸의 원근 배율
+
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      // 차례는 펼칠 때와 접을 때가 같다. 그래야 접히는 게 펼쳐지는 것을
+      // 그대로 되감은 것처럼 보이고, 둘이 따로 노는 느낌이 없다.
+      const t0 = CAR.stagger * i / SPAN;
+      const phase = clamp((S.sp - t0) / (CAR.open / SPAN), 0, 1);
+
+      /* 가속 곡선도 펼칠 때와 접을 때가 같다.
+         예전에는 펼칠 때만 easeOut 에 smoothstep 을 섞고 접을 때는
+         easeOut 만 썼는데, phase 가 거꾸로 흐르다 보니 접히는 쪽은
+         '처음엔 굼뜨다가 끝에 훅 빨려 들어가는' 전혀 다른 움직임이 됐다.
+         같은 식을 쓰면 접히는 게 펼쳐지는 것을 그대로 되감은 모양이 된다. */
+      /* 두 곡선의 비율이 '처음 튀어 나가는 기세' 를 정한다.
+         easeOut 은 0 에서 기울기가 3 이라 시작하자마자 최고 속도로 튀고,
+         smoothstep 은 0 에서 기울기가 0 이라 스르르 떠난다.
+           .7 / .3  → 시작 기울기 2.1. 눌리자마자 훅 튀어 나왔다
+           .35/ .65 → 시작 기울기 1.05. 지금 값. 가만히 있다가 미끄러지듯
+                      나가고, 끝에서 멎는 느낌은 그대로다 */
+      /* 다 펴지는 끝에서 한 칸 간격의 3% 만큼 지나쳤다 돌아온다 — 줄이
+         팽팽해지며 멎는 몫. 칸마다 제 차례에 겪으므로 앞에서 뒤로 훑고
+         지나가고, phase 가 1 이면 0 이라 멈추는 자리는 그대로다. */
+      const snap = .03 * Math.sin(Math.PI * clamp((phase - .6) / .4, 0, 1));
+      const g = .35 * easeOut(phase) + .65 * phase * phase * (3 - 2 * phase) + snap;
+
+      // 제자리에서만 조금씩 흔들린다. 앞 연의 흔들림은 빼고 더해야
+      // 뒤로 갈수록 쌓여서 줄 전체가 밀려 나가지 않는다.
+      /* 흔들림의 8할은 '줄 전체가 함께 타는 물결' 이고 나머지가 칸마다
+         제멋대로 떠는 몫이다. 함께 타는 쪽은 앞 칸보다 RELAY 만큼 늦은
+         바람을 읽는다 — 같은 물결이 앞에서 뒤로 흘러가는 것처럼 보인다.
+         뒤로 갈수록 폭이 조금 커진다 (줄 끝이 더 크게 휘둘린다). */
+      const relay = T - RELAY * i;
+      /* 맨 앞 연을 민 '바로 그 돌풍' 이 i 칸만큼 늦게 이 칸에 닿는다.
+         섞는 비율은 맨 앞 연과 같게 둔다 (CFG.jitterX·gustYaw·gustRoll 쪽
+         식과 짝이 맞아야 같은 바람을 맞은 것처럼 보인다). */
+      const [cg1, cg2] = gustAt(relay);
+      const shove  = cg1 * .62 + cg2 * .38;    // 옆으로 미는 힘
+      const heave  = cg2 * .58 + cg1 * .24;    // 위아래로 띄우는 힘
+      const gYaw   = cg1 * .68 + cg2 * .32;    // 좌우로 돌리는 힘
+      const gRoll  = cg2 * .66 + cg1 * .34;    // 비스듬히 기울이는 힘
+      const gPitch = cg1 * .58 + cg2 * .42;    // 앞뒤로 눕히는 힘
+      const sw = CAR.sway * stepXe * .15 * swayGain * (1 + .14 * i);
+      // 돌풍이 본체, 느린 흐름과 제 잡음은 거들기만 한다
+      const sx = (shove * .95 + fbm(relay * .31, 30) * .5
+                  + fbm(T * .46 + c.seed, 30 + i) * .2) * sw * g;
+      const sy = (heave * .8 + fbm(relay * .27, 40) * .5
+                  + fbm(T * .39 + c.seed, 40 + i) * .2) * sw * .8 * g;
+      // 뒤로 갈수록 원근 때문에 화면에서 좁아 보인다.
+      // 앞 칸이 '화면에서' 서 있는 자리(px/pw)를 기준으로 한 칸 띄운 뒤,
+      // 제 깊이의 좌표로 되돌린다(× wide). 이렇게 해야 맨 앞 연과 1번
+      // 사이도 포스터끼리의 간격과 똑같이 보인다.
+      const wide = 1 + (zHead + zStep * i) / PERSP;
+      /* 앞 칸이 흔들린 몫을 전부 빼면 칸들이 서로에 대해 꼼짝하지 않는다
+         (재 보니 바로 앞 칸 대비 0.7~2px 뿐이었다 — 줄이 빗처럼 통째로
+         미끄러질 뿐이라 '각자 흔들린다' 로 안 보였다). 그래서 일부는
+         줄을 타고 그대로 전한다. 전부 넘기면 뒤로 갈수록 쌓여서 줄이
+         통째로 밀려 나가므로, 넘기는 몫은 3 할 남짓으로 묶는다. */
+      const PASS = .40;
+      const tx = ((px - psx * (1 - PASS)) / pw + stepXe * g) * wide + sx;
+      const ty = ((py - psy * (1 - PASS)) / pw + stepYe * g) * wide + sy;
+      // 깊이는 아예 움직이지 않는다. 접혀 있을 때도 제 깊이에 가 있고
+      // (안 보일 뿐) 펼쳐질 때 앞뒤로 오갈 일이 없으니 스칠 수가 없다.
+      c.z = -(zHead + zStep * i);
+
+      /* 따라오는 더딤은 펼칠 때와 접을 때가 같다 (한쪽만 느슨하면 이질감이 든다).
+
+         다만 다 접힌 뒤(sp 가 0 에 닿은 뒤)에는 줄을 바투 당겨 품 안에
+         거둔다. 그러지 않으면 연은 바람에 계속 흘러다니는데 칸들은
+         더딤 때문에 뒤처져서, 한 번 모였다가 도로 멀어진다
+         (재 보니 39px 까지 모였다가 73px 로 다시 벌어졌다).
+         그 1초 동안 포스터가 책 뒤에서 어른거리는 게 '닫히는 게 열리는
+         것과 다르다' 고 느껴지던 꼬리였다.
+         이 구간은 이미 보이는 움직임이 끝난 뒤라 대칭을 해치지 않는다. */
+      const reel = (!S.open && S.sp <= 0)
+                 ? Math.max(CAR.reel, 1 - shutT / CAR.settle) : 1;
+      const lag = (CAR.lag + CAR.lagAdd * i) * (0.35 + 0.65 * S.sp) * reel;
+      const x0 = c.x;
+      c.x = smooth(c.x, tx, lag, dt, 'cx' + i);
+      c.y = smooth(c.y, ty, lag, dt, 'cy' + i);
+
+      const vx = (c.x - x0) / dt;
+      /* 기우는 것도 같은 물결을 탄다. 앞 칸이 기울고 나서 이 칸이 기운다.
+         맨 앞 연이 3~4도씩 구르니 뒤 칸도 그만큼은 흔들려야 한 줄로 보인다.
+         구르는 건 제 평면 안에서 도는 거라 앞뒤 칸을 뚫을 일이 없어서
+         각도를 넉넉히 줘도 된다 (앞뒤로 눕는 fx·fy 는 tiltCap 에 묶인다).
+         따라가는 더딤도 0.6 → 0.22 초로 줄였다. 늦게 따라가면 물결이
+         뭉개져서 아무리 키워도 제자리에 서 있는 것처럼 보인다. */
+      const tiltWave = (gRoll * .95 + fbm(relay * .22, 50) * .45
+                        + fbm(T * .2 + c.seed, 50 + i) * .25)
+                     * 2.0 * (.55 + .85 * gustLevel);
+      c.rotZ = smooth(c.rotZ, clamp(-vx * 0.012, -3, 3) + tiltWave, 0.22, dt, 'cb' + i);
+
+      // 커서가 올라간 연만 살짝 커진다
+      c.hov = smooth(c.hov, S.pick === i ? CAR.pickScale : 1, 0.17, dt, 'ch' + i);
+
+      // 포스터도 얕게 팔랑인다. 각도는 tiltCap 으로 묶여 있어
+      // 아무리 떨어도 앞뒤 연을 뚫고 들어가지 않는다.
+      /* 돌리는 각도도 같은 돌풍이 민다. 합친 값을 ±1 로 묶어 두므로
+         어떤 경우에도 축마다의 상한(yawCap·pitchCap)을 넘지 않는다 —
+         상한은 옆 칸을 뚫지 않기 위한 선이라 반드시 지켜야 한다. */
+      const yawMix = clamp(gYaw * .72 + fbm(relay * CAR.flutRate, 70) * .3
+                           + fbm(T * CAR.flutRate + c.seed, 70 + i) * .2, -1, 1);
+      const pitchMix = clamp(gPitch * .62 + fbm(relay * CAR.flutRate * 1.63, 80) * .3
+                             + fbm(T * CAR.flutRate * 1.63 + c.seed * 1.7, 80 + i) * .2, -1, 1);
+      const fy = yawMix * yawCap * flutGain;
+      const fx = pitchMix * pitchCap * flutGain;
+      c.fy = smooth(c.fy, fy, 0.12, dt, 'cfy' + i);
+      c.fx = smooth(c.fx, fx, 0.12, dt, 'cfx' + i);
+
+      // Near the cover, match its full pose, including hover, depth and scale.
+      /* 이 구간 동안 칸이 '표지와 똑같은 자세' 에서 '제 자리·제 깊이' 로
+         건너간다. 표지 깊이에서 출발하니 처음 한순간은 표지만큼 크게
+         보이다가 뒤로 물러나며 작아지는데, 이 구간이 짧으면 그 크기 변화가
+         한꺼번에 일어나 눈앞으로 훅 다가왔다 빠지는 것처럼 보인다.
+         0.5 → 0.62 로 넓혀 그 변화를 길게 눕혔다. */
+      const progress = clamp(S.sp / .62, 0, 1);
+      const spread = progress * progress * (3 - 2 * progress);
+      const blend = (closed, open) => closed + (open - closed) * spread;
+      const foldedYaw = Math.round(ry / 360) * 360;
+      /* 크기와 깊이는 표지 자리에서 출발하지 않는다. 표지에서 시작하면
+         펼쳐지는 첫 프레임부터 표지만큼 크게 보이다가 제자리로 물러나며
+         작아진다 — 눈에는 '훅 앞으로 왔다가 빠지는' 것으로 읽힌다.
+         깊이로 앞 칸 11%, 뒤 칸 21%였고, 커서가 표지에 올라가 있으면
+         (누르는 순간이 늘 그렇다) 표지의 hoverScale 4.5% 까지 얹혔다.
+         그래서 둘 다 제자리 가까이에서 출발시킨다(NEAR). 그래도 표지가
+         늘 더 크므로 포개져 있는 동안 뒤 칸이 비어져 나오지 않는다.
+         대신 자리를 잡는 순간에만 아주 살짝 앞으로 나왔다 들어가게 둔다 —
+         그게 없으면 이번엔 툭 멈추는 것처럼 보인다. */
+      const NEAR = .08;                       // 표지 쪽으로 남겨 두는 몫
+      const rebound = Math.sin(Math.PI * clamp((phase - .55) / .45, 0, 1)) * kwPx * .10;
+      const scale = blend(1 + (S.scale - 1) * NEAR, c.hov);
+      const depth = blend(S.z * NEAR + c.z * (1 - NEAR), c.z) + rebound + cameraDepth;
+      const panY = displayedPan * (1 - depth / PERSP);
+      c.el.style.transform =
+        `translate3d(${blend(hx + S.hx, c.x)}px, ${blend(hy + S.hy, c.y) + panY}px, ${depth}px) ` +
+        `rotateX(${blend(rx, c.fx)}deg) rotateY(${blend(ry, foldedYaw + c.fy)}deg) ` +
+        `rotateZ(${blend(rz, c.rotZ)}deg) translateZ(${-(1 - spread) * (i + 1) * .15}px) ` +
+        `scale(${scale}, ${scale * blend(1.417 / 1.41033, 1)})`;
+      // 투명도는 쓰지 않는다. 포스터는 맨 앞 연 뒤에 포개져 있다가
+      // 그대로 날아 나오고, 접으면 그대로 뒤로 빨려 들어간다.
+      // 아래 가장자리(v=1)가 결 때문에 어디로 밀려났는지 — 메시의 식 그대로
+      const amp = meshOn && c.sheet ? c.sheet.w * .061 * wavePower * Math.min(1, S.sp * 2) : 0;
+      const sheetW = c.sheet ? c.sheet.w : 1;
+      /* 띠는 '펄럭이는 천에 붙어 있는 것' 처럼 움직여야 한다. 매달린 자리가
+         어디로 밀렸는지(rise·depth)만 따라가면 띠는 뻣뻣한 막대처럼 제자리에
+         매달려 있을 뿐이다. 그 자리에서 천이 얼마나 기울었는지(slope)까지
+         받아, 매달린 그 점을 축으로 띠도 같이 기운다.
+         접혀 있을 땐 표지의 결을, 펼친 뒤엔 제 포스터의 결을 탄다. */
+      const warp = (amp || coverWave) ? u => {
+        let rise = 0, depth = 0, slope = 0;
+        if (coverWave && spread < 1) {
+          const { flex, wind: cw, time: ct, w } = coverWave;
+          const ph = u * 7 + 1.8 - ct * 2.8;
+          const arch = Math.sin(Math.PI * u), edge = (u - .5) * (u - .5);
+          const f = (1 - spread) * flex;
+          rise  += f * w * .02 * (u - .5) * Math.cos(ph);
+          depth += f * w * (arch * .10 + (.032 * arch + .18 * edge) * Math.sin(ph) * cw);
+          slope += f * .02 * (Math.cos(ph) - 7 * (u - .5) * Math.sin(ph));
+        }
+        if (amp) {
+          const ripple = u * 8.5 + 1.8 - (T * 3 + c.seed);
+          const sn = Math.sin(ripple + .85), cs = Math.cos(ripple + .85);
+          rise  += spread * amp * .22 * sn * u;
+          depth += spread * amp * (.45 + .55 * u) * Math.sin(ripple);
+          slope += spread * amp * .22 * (8.5 * cs * u + sn) / sheetW;
+        }
+        // 기우는 각도는 절반만 받고 묶어 둔다 (띠가 통째로 누우면 과하다)
+        return { rise, depth, tilt: clamp(Math.atan(slope) * 180 / Math.PI * .55, -10, 10) };
+      } : null;
+      /* 접혀 있는 동안 이 칸이 표지보다 얼마나 작게 찍히는지 (화면 배율의 비).
+         매단 자리를 그만큼 바깥으로 밀어야 띠가 표지의 양 끝에 가 붙는다.
+         shift 는 원근의 중심이 화면 복판이라 생기는 몫이다 — 연이 복판에서
+         벗어나 있으면 배율 차가 가장자리뿐 아니라 자리까지 밀어낸다. */
+      const mCar = scale * PERSP / (PERSP - depth);
+      const fitK = mCar > 0 ? (S.scale * PERSP / (PERSP - (S.z + cameraDepth))) / mCar : 1;
+      const fitShift = (hx + S.hx) * (fitK - 1) * RIB.w / kwPx;
+      for (let k = 0; k < c.ribs.length; k++) {
+        stepRib(c.ribs[k], now, wind, i, k);
+        drawRib(c.ribs[k], now, i, k, spread, warp, fitK, fitShift);
+      }
+
+      px = c.x;  py = c.y;  psx = sx;  psy = sy;  pw = wide;
+    }
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* 작품 설명창 : 뒤 연을 누르면 그 포스터가 커지면서 열린다              */
+  /* ------------------------------------------------------------------ */
+
+  const WORKS = Array.isArray(window.WORKS) ? window.WORKS : [];
+  const work      = document.getElementById('work');
+  const workSheet = document.getElementById('workSheet');
+  const workTitle = document.getElementById('workTitle');
+  const workInstagram = document.getElementById('workInstagram');
+  const workLead  = document.getElementById('workLead');
+  const workBody  = document.getElementById('workBody');
+  const workX     = document.getElementById('workX');
+
+  let openIdx = -1, closeTimer = 0;
+
+  // 지금 커서 밑에 있는 뒤 연 (앞에서부터 찾는다 — 앞 연이 뒤를 가리므로)
+  const carAt = (x, y) => {
+    if (S.sp < 0.9 || openIdx >= 0 || !work) return -1;
+    for (let i = 0; i < cars.length; i++) {
+      const r = cars[i].el.getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return i;
+    }
+    return -1;
+  };
+
+  /* 아래 두 숫자는 yeon.css 의 workUp / workDown 길이와 같아야 한다 */
+  const OPEN_MS = 600, CLOSE_MS = 400;
+
+  const openWork = async i => {
+    if (!work || openIdx >= 0 || !cars[i] || cars[i].bare) return;
+    const w = WORKS[i] || {};
+    openIdx = i;
+    workTitle.textContent = w.title || '';
+    workInstagram.textContent = w.instagram || '';
+    workInstagram.hidden = !workInstagram.textContent;
+    workLead.textContent  = w.lead  || '';
+    workBody.textContent  = w.body  || '';
+
+    // 그림이 다 풀린 뒤에 띄운다. 바로 띄우면 한두 프레임이 비어 깜빡인다.
+    const src = cars[i].img.src;
+    if (workSheet.getAttribute('src') !== src) workSheet.src = src;
+    try { await workSheet.decode(); } catch (e) { /* 캐시에 있으면 그냥 넘어간다 */ }
+    if (openIdx !== i) return;
+
+    clearTimeout(closeTimer);
+    work.classList.remove('on', 'out');
+    work.hidden = false;
+    void work.offsetWidth;              // 올라오기 전 자리를 한 번 굳힌다
+    work.classList.add('on');           // 화면 밑에서 쫀득하게 올라온다
+
+    S.pick = -1;
+    sky.classList.remove('over', 'pick');
+  };
+
+  const closeWork = () => {
+    if (!work || openIdx < 0) return;
+    openIdx = -1;
+
+    work.classList.remove('on');
+    work.classList.add('out');          // 살짝 치켰다가 아래로 내려간다
+
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      work.hidden = true;
+      work.classList.remove('out');
+      // src 는 그대로 둔다 — 다음에 열 때 다시 풀지 않아도 되므로 안 깜빡인다
+    }, CLOSE_MS);
+  };
+
+  if (work) {
+    workX.addEventListener('click', closeWork);
+    work.addEventListener('click', e => {
+      if (!e.target.closest('.work-sheet, .work-text')) closeWork();
+    });
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (openIdx >= 0) closeWork();
+      else if (menu.querySelector('[aria-expanded="true"]')) closeMenuPanel();
+      else if (menuToggle.getAttribute('aria-expanded') === 'true') closeMobileMenu();
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 종이가 휘는 것                                                        */
+  /*                                                                      */
+  /*  면을 통째로 돌리면 판판한 널빤지가 기운 것으로만 보인다.            */
+  /*  그래서 면을 세로로 여러 조각 내어, 조각마다 기울기를 다르게 준       */
+  /*  '휜 곡면' 으로 다시 그린다. 굽은 쪽은 폭이 줄고 빛도 덜 받으니       */
+  /*  얇은 천이 세로로 접히며 팔랑이는 것처럼 보인다.                      */
+  /*  (요소 자체는 납작한 채라 깊이·순서·그림자가 그대로 유지된다)        */
+  /* ------------------------------------------------------------------ */
+
+  const SLICE = 20;                                   // 세로로 자르는 조각 수
+  const DPR   = Math.min(2, window.devicePixelRatio || 1);
+  const sheets = [];
+
+  const BEND = {
+    amp:   0.56,   // 결이 가장 많이 꺾이는 각도 (rad)
+    rate:  0.55,   // 물결이 지나가는 빠르기 (초당 횟수)
+    wave:  1.15,   // 면 안에 들어가는 물결 수
+    root:  0.34,   // 매달린 쪽(위)은 덜 휜다
+    light: 0.45,   // 빛이 비껴 드는 각도 (rad)
+    shade: 0.36    // 휜 만큼 밝기가 벌어지는 폭
+  };
+
+  /* img 자리에 같은 크기의 canvas 를 세우고, 원본은 그리기용으로만 둔다 */
+  const makeSheet = (img, seed, fit) => {
+    const cv = document.createElement('canvas');
+    cv.className = img.className;
+    cv.setAttribute('aria-hidden', 'true');
+    img.after(cv);
+    img.className = '';                               // 자리는 canvas 가 맡는다
+    img.style.display = 'none';
+    // fit : 폭을 붙들어 둘지. 나는 책은 제본된 표지라 테두리(두께 면)에
+    //       딱 맞아야 하므로 폭이 줄지 않고 안쪽만 휜다.
+    const sh = { img, cv, ctx: cv.getContext('2d'), off: document.createElement('canvas'),
+                 w: 0, h: 0, seed, fit: !!fit, ready: false };
+    const mark = () => { sh.ready = false; };
+    img.addEventListener('load', mark);
+    sheets.push(sh);
+    return sh;
+  };
+
+  /* 원본을 화면 크기에 맞춰 한 번만 비트맵으로 떠 둔다 (매 프레임 다시
+     svg 를 그리면 너무 무겁다) */
+  const syncSheet = sh => {
+    const w = sh.cv.offsetWidth, h = sh.cv.offsetHeight;
+    if (!w || !h || !sh.img.complete || !sh.img.naturalWidth) return false;
+    if (sh.ready && sh.w === w && sh.h === h) return true;
+    sh.w = w;  sh.h = h;
+    sh.cv.width  = sh.off.width  = Math.round(w * DPR);
+    sh.cv.height = sh.off.height = Math.round(h * DPR);
+    const oc = sh.off.getContext('2d');
+    oc.clearRect(0, 0, sh.off.width, sh.off.height);
+    oc.drawImage(sh.img, 0, 0, sh.off.width, sh.off.height);
+    sh.ready = true;
+    return true;
+  };
+
+  const seg = new Float64Array(SLICE + 1);
+
+  const drawSheet = (sh, T, power) => {
+    if (!syncSheet(sh)) return;
+    const { ctx, off } = sh;
+    const W = sh.cv.width, H = sh.cv.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const amp = BEND.amp * power;
+    const ph  = T * BEND.rate + sh.seed;
+
+    // 결 기울기 → 물결이 가로로 흘러간다 (s = 0~1, 면을 가로지르는 자리)
+    const angS = s => amp * Math.sin(2 * Math.PI * (s * BEND.wave + ph))
+                          * (BEND.root + (1 - BEND.root) * s);
+    const ang = i => angS((i + 0.5) / SLICE);
+
+    // 기울어진 만큼 가로로 줄어든다 → 그 합이 휜 면의 폭
+    let acc = 0;
+    seg[0] = 0;
+    for (let i = 0; i < SLICE; i++) { acc += Math.cos(ang(i)) / SLICE;  seg[i + 1] = acc; }
+
+    // 폭을 붙들면 줄어든 만큼 되늘려서 양 끝이 늘 제자리에 온다 → 두께 면과
+    // 어긋나지 않는다. 안 붙들면 휜 만큼 좁아진 채 가운데에 놓인다.
+    const k  = sh.fit ? 1 / acc : 1;
+    const x0 = sh.fit ? 0 : (1 - acc) / 2;
+    const at = i => x0 + seg[i] * k;
+
+    for (let i = 0; i < SLICE; i++) {
+      const dx = at(i) * W;
+      const dw = (at(i + 1) - at(i)) * W + 0.6;      // 조각 사이 실틈 막기
+      ctx.drawImage(off, (i / SLICE) * W, 0, W / SLICE, H, dx, 0, dw, H);
+    }
+
+    /* 결이 돌아간 만큼 밝기가 달라진다 (빛을 등진 쪽이 어둡다).
+       조각마다 따로 칠하면 명암이 띠처럼 끊겨 보이므로, 조각 경계를
+       색 마디로 삼은 그러데이션 한 장으로 덮어 부드럽게 잇는다. */
+    const base = Math.cos(BEND.light);
+    const lit = ctx.createLinearGradient(0, 0, W, 0);
+    const dim = ctx.createLinearGradient(0, 0, W, 0);
+    let prev = -1;
+    for (let i = 0; i <= SLICE; i++) {
+      const b = (Math.cos(angS(i / SLICE) + BEND.light) - base) * BEND.shade;
+      let pos = at(i);
+      pos = pos < 0 ? 0 : pos > 1 ? 1 : pos;
+      if (pos <= prev) pos = Math.min(1, prev + 1e-4);
+      prev = pos;
+      lit.addColorStop(pos, `rgba(255,255,255,${(b > 0 ? Math.min(0.55, b) : 0).toFixed(3)})`);
+      dim.addColorStop(pos, `rgba(0,0,0,${(b < 0 ? Math.min(0.55, -b) : 0).toFixed(3)})`);
+    }
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = lit;  ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = dim;  ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+  };
+
+  // Render a continuous, two-sided cover. Shared vertices and interpolated
+  // normals keep both the printed texture and the lighting continuous.
+  function makeCoverMesh() {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl', { alpha: true, antialias: true });
+    if (!gl) return;
+    const program = gl.createProgram();
+    const sources = [
+      [gl.VERTEX_SHADER, `attribute vec3 vertex;
+        uniform float halfThickness;
+        uniform mat4 rotation;
+        uniform vec2 size;
+        uniform float time, flex, wind;
+        varying vec2 ink;
+        varying vec3 surfaceNormal;
+        void main() {
+          vec2 uv = vertex.xy;
+          float u = uv.x, v = uv.y;
+          float arch = sin(3.14159*u);
+          float phase = u*7.0 + v*1.8 - time*2.8;
+          float edge = (u-.5)*(u-.5);
+          float depth = arch*.10 + (.032*arch+.18*edge)*sin(phase)*wind;
+          float slope = .314159*cos(3.14159*u) +
+            wind*((.10053*cos(3.14159*u)+.36*(u-.5))*sin(phase)
+              + 7.0*(.032*arch+.18*edge)*cos(phase));
+          vec3 point = vec3((uv-.5)*size, flex*size.x*depth);
+          point.y += flex*size.x*.02*(u-.5)*cos(phase);
+          float verticalSlope = (.032*arch+.18*edge)*1.8*cos(phase)*wind*size.x/size.y;
+          vec3 normal = normalize(vec3(-flex*slope,-flex*verticalSlope,1.));
+          point += vertex.z*halfThickness*normal;
+          vec3 posed = (rotation*vec4(point, 0.)).xyz;
+          float perspective = 1.0 - posed.z/1500.0;
+          gl_Position = vec4(posed.x/size.x, -posed.y/size.y, -posed.z/1000., perspective);
+          ink = uv;
+          surfaceNormal = mat3(rotation)*normal;
+        }`],
+      [gl.FRAGMENT_SHADER, `precision mediump float;
+        uniform sampler2D frontInk, backInk;
+        uniform float spread, sideWall;
+        varying vec2 ink;
+        varying vec3 surfaceNormal;
+        void main() {
+          vec4 color = gl_FrontFacing ? texture2D(frontInk,ink)
+            : mix(texture2D(backInk,vec2(1.-ink.x,ink.y)),vec4(1.),spread);
+          vec3 paper = mix(vec3(1.),color.rgb,color.a);
+          vec3 normal = normalize(surfaceNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+          vec3 light = normalize(vec3(.62,-.24,.76));
+          float diffuse = max(0.0,dot(normal,light));
+          float shade = .72 + .35*diffuse;
+          gl_FragColor = vec4(mix(paper,vec3(.88,.875,.86),sideWall)*shade,1.);
+        }`]
+    ];
+    for (const [kind, source] of sources) {
+      const shader = gl.createShader(kind);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+    gl.useProgram(program);
+    const cols = 48, rows = 16, coords = [], indices = [];
+    const layerSize = (rows + 1) * (cols + 1);
+    for (const layer of [0, 1]) {
+      for (let y = 0; y <= rows; y++) {
+        for (let x = 0; x <= cols; x++) {
+          coords.push(x / cols, y / rows, layer ? -1 : 1);
+          if (x === cols || y === rows) continue;
+          const i = layer * layerSize + y * (cols + 1) + x, j = i + cols + 1;
+          // Both layers use the same winding for front/back ink selection.
+          indices.push(i,j,i+1,i+1,j,j+1);
+        }
+      }
+    }
+    const surfaceCount = indices.length;
+    const joinEdge = (a, b) => indices.push(a, b, b+layerSize, a, b+layerSize, a+layerSize);
+    for (let x = 0; x < cols; x++) {
+      joinEdge(x, x+1);
+      const bottom = rows*(cols+1)+x;
+      joinEdge(bottom, bottom+1);
+    }
+    for (let y = 0; y < rows; y++) {
+      const left = y*(cols+1), right = left+cols;
+      joinEdge(left, left+cols+1);
+      joinEdge(right, right+cols+1);
+    }
+    const thicknessRatio = Number(getComputedStyle(kite).getPropertyValue('--book-thickness'));
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(coords), gl.STATIC_DRAW);
+    const uv = gl.getAttribLocation(program,'vertex');
+    gl.enableVertexAttribArray(uv);
+    gl.vertexAttribPointer(uv,3,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+    const uniforms = Object.fromEntries(['rotation','size','time','flex','wind','spread','sideWall','halfThickness'].map(
+      name => [name, gl.getUniformLocation(program,name)]));
+    let loaded = 0;
+    for (const [unit, file] of ['bookcover.svg','backcover.svg'].entries()) {
+      const texture = gl.createTexture(), image = new Image();
+      image.onload = () => {
+        gl.activeTexture(gl.TEXTURE0+unit);
+        gl.bindTexture(gl.TEXTURE_2D,texture);
+        const print = document.createElement('canvas');
+        print.width = 768; print.height = 1088;
+        print.getContext('2d').drawImage(image,0,0,print.width,print.height);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,print);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        gl.uniform1i(gl.getUniformLocation(program,unit ? 'backInk':'frontInk'),unit);
+        loaded++;
+      };
+      image.src = file;
+    }
+    gl.enable(gl.DEPTH_TEST);
+    canvas.className = 'cover-mesh';
+    canvas.setAttribute('aria-hidden','true');
+    kite.append(canvas);
+    let flex = 0;
+    return (time,dt,wind,rx,ry,rz) => {
+      const idleFlex = .50 + .26 * S.sp;
+      const targetFlex = S.grab ? 1 : idleFlex;
+      flex += (targetFlex - flex) * (1 - Math.exp(-dt * 7));
+      // Keep the same projection as the cover settles back to a flat book.
+      // Switching to the CSS faces at a flex threshold shifts the silhouette.
+      const active = loaded === 2 && !gl.isContextLost();
+      kite.classList.toggle('flexing',active);
+      if (!active) return;
+      const w = kite.offsetWidth, h = kite.offsetHeight;
+      const pixelWidth = Math.round(2*w*DPR), pixelHeight = Math.round(2*h*DPR);
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth; canvas.height = pixelHeight;
+        gl.viewport(0,0,pixelWidth,pixelHeight);
+      }
+      canvas.style.transform = `rotateZ(${-rz}deg) rotateY(${-ry}deg) rotateX(${-rx}deg)`;
+      const matrix = new DOMMatrix().rotateAxisAngle(1,0,0,rx)
+        .rotateAxisAngle(0,1,0,ry).rotateAxisAngle(0,0,1,rz);
+      gl.uniformMatrix4fv(uniforms.rotation,false,matrix.toFloat32Array());
+      gl.uniform2f(uniforms.size,w,h);
+      gl.uniform1f(uniforms.time,time);
+      gl.uniform1f(uniforms.flex,flex);
+      /* 1.4 에서 자르고 있어서 아무리 센 바람이 불어도 천은 거기까지만
+         펄럭였다. 넉넉히 열어 둬야 바람 세기가 천에 드러난다. */
+      gl.uniform1f(uniforms.wind, Math.min(2.8, wind));
+      coverWave = { flex, wind: Math.min(2.8, wind), time, w };   // 띠가 같이 타도록
+      gl.uniform1f(uniforms.spread,Math.min(1,S.sp*6));
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      /* 두께가 0 에 가까워지면 앞표지와 뒤표지 면이 같은 평면에 놓여
+         깊이 비교가 엎치락뒤치락한다(z-fighting). 그러면 한 삼각형은
+         앞면, 옆 삼각형은 뒷면이 찍혀서 표지가 찢어진 것처럼 보이고
+         그 틈으로 뒤쪽 포스터까지 비친다. 옆면(sideWall)도 납작해져
+         삼각형이 뭉개진다.
+         그래서 다 펼쳐져도 바닥(연 폭의 0.8%)만큼은 남겨 둔다.
+         눈에는 여전히 종이 한 장인데 두 면은 확실히 떨어져 있다. */
+      gl.uniform1f(uniforms.halfThickness,
+                   Math.max(w * .008, w * thicknessRatio * (1 - S.sp) / 2));
+      gl.uniform1f(uniforms.sideWall, 0);
+      gl.drawElements(gl.TRIANGLES,surfaceCount,gl.UNSIGNED_SHORT,0);
+      gl.uniform1f(uniforms.sideWall, 1);
+      gl.drawElements(gl.TRIANGLES,indices.length-surfaceCount,gl.UNSIGNED_SHORT,surfaceCount*2);
+    };
+  }
+  const bendCover = !reduce && makeCoverMesh();
+  /* 움직임을 줄이도록 설정한 기기에서는 결을 그리는 쪽이 아예 돌지 않는다
+     (아래 루프의 drawTrainMesh 도 drawSheet 도 !reduce 안에 묶여 있다).
+     그런데 makeSheet 는 원본 <img> 를 감추고 그 자리에 canvas 를 세우므로,
+     그대로 두면 아무도 칠하지 않는 빈 canvas 만 남아 포스터가 통째로
+     사라진다. 그래서 그럴 때는 바꾸지 않고 원본 그림을 그대로 쓴다. */
+  if (!reduce)
+    for (let i = 0; i < cars.length; i++)
+      cars[i].sheet = makeSheet(cars[i].img, 0.19 * (i + 1));
+
+  // The linked kites share one canvas, grid and shader. Each image is
+  // uploaded only when its source or display dimensions change.
+  function makeTrainMesh() {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: false });
+    if (!gl) return;
+    const program = gl.createProgram();
+    const shaders = [
+      [gl.VERTEX_SHADER, `attribute vec2 uv;
+        uniform mat4 pose;
+        uniform vec2 sheet, viewportSize, origin;
+        uniform float phase, amplitude;
+        varying vec2 ink;
+        varying float shade;
+        void main() {
+          float u = uv.x, v = uv.y;
+          float ripple = u*8.5 + v*1.8 - phase;
+          float envelope = .45 + .55*u;
+          float depth = amplitude * envelope * sin(ripple);
+          float slope = amplitude * (.55*sin(ripple) + envelope*8.5*cos(ripple)) / sheet.x;
+          float rise = amplitude*.22*sin(ripple + .85)*u;
+          vec3 point = (pose * vec4((uv-.5)*sheet + vec2(0.,rise),depth,1.)).xyz;
+          float w = 1.0 - point.z / 1500.0;
+          vec2 projected = (point.xy - origin) + origin*w;
+          gl_Position = vec4(projected.x*2.0/viewportSize.x,
+                            -projected.y*2.0/viewportSize.y,0.,w);
+          ink = uv;
+          vec3 normal = normalize(mat3(pose)*vec3(-slope,0.,1.));
+          shade = .74 + .32*max(0.,dot(normal,normalize(vec3(.62,-.24,.76))));
+        }`],
+      [gl.FRAGMENT_SHADER, `precision mediump float;
+        uniform sampler2D artwork;
+        varying vec2 ink;
+        varying float shade;
+        void main() {
+          vec4 color = texture2D(artwork,ink);
+          gl_FragColor = vec4(mix(vec3(1.),color.rgb,color.a)*shade,1.);
+        }`]
+    ];
+    for (const [type, source] of shaders) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+    gl.useProgram(program);
+
+    const columns = 18, rows = 7;
+    const points = [], triangles = [];
+    for (let y = 0; y <= rows; y++) {
+      for (let x = 0; x <= columns; x++) {
+        points.push(x / columns, y / rows);
+        if (x === columns || y === rows) continue;
+        const a = y * (columns + 1) + x, b = a + columns + 1;
+        triangles.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
+    const uv = gl.getAttribLocation(program, 'uv');
+    gl.enableVertexAttribArray(uv);
+    gl.vertexAttribPointer(uv, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triangles), gl.STATIC_DRAW);
+    const uniforms = Object.fromEntries(['pose', 'sheet', 'viewportSize', 'origin', 'phase', 'amplitude']
+      .map(name => [name, gl.getUniformLocation(program, name)]));
+    const pages = cars.map(car => ({ car, texture: gl.createTexture(), source: '', width: 0, height: 0 }));
+    canvas.className = 'train-mesh';
+    canvas.setAttribute('aria-hidden', 'true');
+    train.append(canvas);
+    canvas.addEventListener('webglcontextlost', () => train.classList.remove('has-mesh'));
+
+    return (time, power) => {
+      const ready = S.sp > .02 && !gl.isContextLost()
+        && pages.every(({ car }) => syncSheet(car.sheet));
+      train.classList.toggle('has-mesh', ready);
+      if (!ready) return false;
+
+      const density = Math.min(1.25, window.devicePixelRatio || 1);
+      const width = Math.round(vw * density), height = Math.round(vh * density);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        canvas.style.width = vw + 'px';
+        canvas.style.height = vh + 'px';
+        gl.viewport(0, 0, width, height);
+        gl.uniform2f(uniforms.viewportSize, vw, vh);
+      }
+      gl.uniform2f(uniforms.origin, 0, -vh * .08);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      // Paint the back cover first so lower-numbered pages always overlap it.
+      for (let i = pages.length - 1; i >= 0; i--) {
+        const page = pages[i], { car } = page, { sheet, img } = car;
+        const source = img.currentSrc || img.src;
+        gl.bindTexture(gl.TEXTURE_2D, page.texture);
+        if (source !== page.source || sheet.w !== page.width || sheet.h !== page.height) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet.off);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          page.source = source;
+          page.width = sheet.w;
+          page.height = sheet.h;
+        }
+        const y = (sheet.h - kite.offsetHeight) / 2;
+        const pose = new DOMMatrix().translate(0, y).multiply(new DOMMatrix(car.el.style.transform));
+        gl.uniformMatrix4fv(uniforms.pose, false, pose.toFloat32Array());
+        gl.uniform2f(uniforms.sheet, sheet.w, sheet.h);
+        gl.uniform1f(uniforms.phase, time * 3 + car.seed);
+        gl.uniform1f(uniforms.amplitude, sheet.w * .061 * power * Math.min(1, S.sp * 2));
+        gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_SHORT, 0);
+      }
+      return true;
+    };
+  }
+  const drawTrainMesh = !reduce && makeTrainMesh();
+
+  // 밝기는 이제 canvas 에 걸어야 한다
+  for (const f of faces) f.el = kite.querySelector(f.sel) || f.el;
+
+  /* 루프 ----------------------------------------------------------- */
+  let raf = 0, last = 0, air0 = null, spLast = -1;
+
+  // A shared grid keeps the printed artwork attached to the cloth as it twists.
+  function createFabricPanel(clothPanel) {
+    const clothContent = clothPanel.querySelector('.info-content');
+    const columns = 24, rows = 14, stride = columns + 1;
+    const vertices = new Float32Array(stride * (rows + 1) * 5);
+    let patchWidth = 0, patchHeight = 0;
+    let drawFabric;
+    if (!reduce) {
+      drawFabric = setupFabric();
+    }
+
+    function setupFabric() {
+      const canvas = document.createElement('canvas');
+      const gl = canvas.getContext('webgl', { alpha: true, antialias: true });
+      if (!gl) return;
+      const program = gl.createProgram();
+      const shaders = [
+        [gl.VERTEX_SHADER, `attribute vec2 position, uv;
+          attribute float shade;
+          uniform vec2 size;
+          uniform float padding;
+          varying vec2 printUV;
+          varying float shadow;
+          void main() {
+            vec2 xy = (position + padding) / size;
+            gl_Position = vec4(xy.x * 2.0 - 1.0, 1.0 - xy.y * 2.0, 0.0, 1.0);
+            printUV = uv;
+            shadow = shade;
+          }`],
+        [gl.FRAGMENT_SHADER, `precision mediump float;
+          uniform sampler2D ink;
+          varying vec2 printUV;
+          varying float shadow;
+          void main() {
+            vec3 color = texture2D(ink, printUV).rgb;
+            gl_FragColor = vec4(color * (1.0 - shadow * 0.8), 1.0);
+          }`]
+      ];
+      for (const [kind, source] of shaders) {
+        const shader = gl.createShader(kind);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(program, shader);
+      }
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+      gl.useProgram(program);
+      const mesh = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh);
+      gl.bufferData(gl.ARRAY_BUFFER, vertices.byteLength, gl.DYNAMIC_DRAW);
+      for (const [name, count, offset] of [['position', 2, 0], ['uv', 2, 8], ['shade', 1, 16]]) {
+        const loc = gl.getAttribLocation(program, name);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, count, gl.FLOAT, false, 20, offset);
+      }
+      const indices = [];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < columns; x++) {
+          const i = y * stride + x;
+          indices.push(i, i + 1, i + stride, i + stride, i + 1, i + stride + 1);
+        }
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      for (const param of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
+        gl.texParameteri(gl.TEXTURE_2D, param, gl.LINEAR);
+      for (const param of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+        gl.texParameteri(gl.TEXTURE_2D, param, gl.CLAMP_TO_EDGE);
+      const size = gl.getUniformLocation(program, 'size');
+      const padding = gl.getUniformLocation(program, 'padding');
+      canvas.className = 'cloth-surface';
+      canvas.setAttribute('aria-hidden', 'true');
+      clothPanel.append(canvas);
+
+      const paper = document.createElement('canvas');
+      const ctx = paper.getContext('2d');
+      const logo = clothContent.querySelector('img');
+      const paragraph = clothContent.querySelector('p');
+      let dirty = true;
+      const invalidate = () => { dirty = true; };
+      new ResizeObserver(invalidate).observe(clothContent);
+      mobileMenu.addEventListener('change', invalidate);
+      clothContent.addEventListener('scroll', invalidate, { passive: true });
+      logo.addEventListener('load', invalidate);
+      document.fonts.ready.then(invalidate);
+      document.fonts.addEventListener('loadingdone', invalidate);
+      canvas.addEventListener('webglcontextlost', () => clothPanel.classList.remove('has-cloth'));
+
+      // Read line breaks and justification from the original accessible paragraph.
+      // Upload a single continuous high-resolution print only when layout changes.
+      function updatePrint() {
+        const w = clothPanel.offsetWidth, h = clothPanel.offsetHeight;
+        const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
+        patchWidth = w / columns;
+        patchHeight = h / rows;
+        paper.width = Math.ceil(w * dpr);
+        paper.height = Math.ceil(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#fffefa';
+        ctx.fillRect(0, 0, w, h);
+        const origin = clothContent.getBoundingClientRect();
+        const image = logo.getBoundingClientRect();
+        if (logo.naturalWidth) ctx.drawImage(logo, image.left - origin.left, image.top - origin.top, image.width, image.height);
+        const font = getComputedStyle(paragraph);
+        ctx.font = font.fontWeight + ' ' + font.fontSize + ' ' + font.fontFamily;
+        ctx.fillStyle = font.color;
+        const metrics = ctx.measureText('한글');
+        const ascent = metrics.fontBoundingBoxAscent ?? parseFloat(font.fontSize);
+        const descent = metrics.fontBoundingBoxDescent ?? 0;
+        const node = paragraph.firstChild;
+        const range = document.createRange();
+        let offset = 0;
+        for (const char of node.textContent) {
+          range.setStart(node, offset);
+          offset += char.length;
+          range.setEnd(node, offset);
+          const r = range.getBoundingClientRect();
+          const baseline = r.top - origin.top + (r.height + ascent - descent) / 2;
+          ctx.fillText(char, r.left - origin.left, baseline);
+        }
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, paper);
+        const margin = parseFloat(getComputedStyle(canvas).getPropertyValue('--cloth-padding'));
+        const canvasWidth = w + 2 * margin, canvasHeight = h + 2 * margin;
+        canvas.width = Math.ceil(canvasWidth * dpr);
+        canvas.height = Math.ceil(canvasHeight * dpr);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.uniform2f(size, canvasWidth, canvasHeight);
+        gl.uniform1f(padding, margin);
+        dirty = false;
+      }
+
+      return () => {
+        if (gl.isContextLost()) return;
+        if (dirty) updatePrint();
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
+        clothPanel.classList.add('has-cloth');
+      };
+    }
+
+    let trailingWind = 0, lastFrame = 0, gripX = null, drag = 0, dragRate = 0;
+    let hemY = null, sag = 0, sagRate = 0, shiver = 0, shiverPhase = 0;
+    return (time, strength) => {
+      const flight = flagFlights.get(clothPanel);
+      if (!drawFabric || (clothPanel.inert && !flight)) {
+        trailingWind = 0;
+        lastFrame = 0;
+        gripX = hemY = null;
+        drag = dragRate = sag = sagRate = shiver = 0;
+        return;
+      }
+      const dt = lastFrame ? Math.min(time - lastFrame, .05) : 0;
+      lastFrame = time;
+      const pinCorner = mobileMenu.matches;
+      patchWidth = clothPanel.offsetWidth / columns;
+      patchHeight = clothPanel.offsetHeight / rows;
+      const width = patchWidth * columns, height = patchHeight * rows;
+      // 날고 있을 때만 한 번 읽는다 (집게가 간 자리와 잘라내는 면을 같이 본다)
+      const style = flight ? getComputedStyle(clothPanel) : null;
+      /* 천을 휘게 하는 건 '지금 집게가 얼마나 빨리 가고 있는가' 하나뿐이다.
+         타임라인의 진행도가 아니라 패널이 실제로 가 있는 자리를 읽는다.
+         그래야 가속·감속·멈춤이 전부 천 모양에 그대로 나타난다. */
+      const gripNow = style ? matrixOf(style.transform).e : null;
+      const speed = dt && gripX !== null && gripNow !== null ? (gripNow - gripX) / dt : 0;
+      gripX = gripNow;
+      /* 집게에서 먼 실은 장력이 닿을 때까지 제자리에 남는다 → 끌려가는 동안
+         몸통이 뒤로 늘어나고, 집게가 멎으면 늘어난 만큼 한 번 앞질러 갔다가
+         느슨하게 돌아와 멎는다. 과감쇠가 아닌 건 천이라서다 (연과 다르다). */
+      const stretch = clamp(-speed * .13, -95, 95);   // 천 여백(--cloth-padding) 안에서만 늘어난다
+      const omega = 10.5, damping = .58;
+      dragRate += (omega * omega * (stretch - drag) - 2 * damping * omega * dragRate) * dt;
+      drag += dragRate * dt;
+      /* 놓아 버린 천 : 아랫단이 떨어지는 속도만큼 제 무게로 늘어난다.
+         아랫단이 다 내려와 멎으면 늘어나 있던 길이가 되돌아오는데, 천은
+         연과 달리 한 번에 멎지 않는다 — 몇 번 출렁이고서야 가라앉는다.
+         (감쇠를 일부러 약하게 둔 이유다) */
+      const hemNow = style ? clipHem(style.clipPath) : null;
+      // 아랫단이 패널 끝에 닿은 뒤 여백까지 더 열리는 건 '떨어짐'이 아니다
+      const hemFell = hemNow === null ? null : Math.min(hemNow, height);
+      // 손을 펴는 순간 : 붙들려 있던 천이 한 번 움찔하고 처진다
+      if (flight?.opening && hemY === null && hemFell !== null) {
+        shiver = Math.max(shiver, .5);
+        sagRate += 120;
+      }
+      // 되돌아올 때처럼 잘라내는 면이 건너뛰면 속도로 세지 않는다
+      const jumped = hemY !== null && hemFell !== null && Math.abs(hemFell - hemY) > height * .45;
+      const hemSpeed = dt && !jumped && hemY !== null && hemFell !== null ? (hemFell - hemY) / dt : 0;
+      hemY = hemFell;
+      const weight = clamp(hemSpeed * .022, 0, 34);
+      const fallOmega = 8.4, fallDamp = .3;
+      sagRate += (fallOmega * fallOmega * (weight - sag) - 2 * fallDamp * fallOmega * sagRate) * dt;
+      sag += sagRate * dt;
+      // 떨어지며 쌓인 기세는 잔물결로 남아 위에서 아래로 훑고 지나간다
+      shiver = Math.max(shiver * Math.exp(-dt * 2.1), Math.min(1, Math.abs(hemSpeed) / 1400));
+      shiverPhase += dt * 8.6;
+      // 맞바람의 세기도 속도에서 나온다 → 멈추면 저절로 잦아든다
+      const rush = Math.min(1, Math.abs(speed) / 1150);
+      trailingWind += (rush - trailingWind) * (1 - Math.exp(-dt * 7));
+      const breeze = Math.sqrt(windGain) * (.88 + .17 * strength) * (pinCorner ? .44 : 1);
+      const phase = time * 2.55 + .48 * Math.sin(time * .71);
+      const pinX = width - 27, pinY = 29;
+      const originX = pinCorner ? pinX : width / 2;
+      const originY = pinCorner ? pinY : height / 2;
+      for (let row = 0; row <= rows; row++) {
+        const v = row / rows;
+        const fromPinY = (row * patchHeight - pinY) / height;
+        let x = width;
+        let z = pinCorner ? 8 * fromPinY * Math.sin(phase - v * 3.4) : 0;
+        for (let step = 0; step <= columns; step++) {
+          const col = columns - step;
+          const u = col / columns;
+          const free = pinCorner ? Math.min(1, Math.hypot(u - pinX / width, .75 * fromPinY)) : step / columns;
+          // Angles propagate away from the seam. Integrating along each yarn
+          // shortens its projected length when a fold rolls towards the viewer.
+          const wave = free * 8.4 - phase + 1.6 * v + .7 * Math.sin(3.8 * v - .55 * time);
+          // A broad diagonal billow rolls away from the leading corner.
+          const lag = free * trailingWind;
+          const roll = 5.2 * free + 1.3 * v - time * 3.1;
+          const bend = .68 * lag * Math.sin(roll) + breeze * Math.pow(free, .72) * (
+            .69 * Math.sin(wave) + .22 * Math.sin(1.8 * wave - 3.4 * v + .37 * time)
+            + .12 * Math.sin(3.3 * wave + 4.1 * v)
+          );
+          const lift = free * (pinCorner ? .46 : 1) * (8 * Math.sin(wave - .8) + 5 * Math.sin(4 * v + .86 * time));
+          const depth = pinCorner ? Math.min(z, 80) : z;
+          const perspective = 790 / (790 - depth);
+          const index = (row * stride + col) * 5;
+          // 집게에 가까운 실은 거의 바로 따라오고, 먼 실일수록 늦게 끌려온다.
+          const gripDistance = Math.hypot(col * patchWidth - pinX, row * patchHeight - pinY);
+          const reach = -Math.expm1(-gripDistance / 185);
+          const pullLag = drag * reach;
+          /* 놓인 천 : 위는 붙들려 있으니 아래로 갈수록 크게 늘어지고,
+             집게 반대쪽(왼쪽)이 조금 더 늦게 따라온다. 잔물결은 붙들린
+             자리에서 밑단 쪽으로 흘러 내려간다. */
+          const hang = v * (1 + .22 * (1 - u));
+          const ripple = shiver * hang * Math.sin(7.5 * v - shiverPhase);
+          // 좌우로도 추처럼 한두 번 흔들리고 멎는다 (위는 붙들려 있으니 아래만)
+          vertices[index] = originX + (x - originX) * perspective - 19 * lag + pullLag
+            + 12 * shiver * hang * Math.sin(shiverPhase * .76 + 1.2);
+          vertices[index + 1] = originY + (row * patchHeight + lift - originY) * perspective
+            + lag * (8 + 11 * Math.cos(roll)) - .17 * pullLag + sag * hang + 11 * ripple;
+          vertices[index + 2] = u;
+          vertices[index + 3] = v;
+          vertices[index + 4] = Math.max(0, .09 + .19 * Math.sin(bend) + .035 * (1 - Math.cos(bend))
+            + .16 * shiver * hang * Math.max(0, Math.cos(7.5 * v - shiverPhase)));
+          x -= patchWidth * Math.cos(bend);
+          z += patchWidth * Math.sin(bend);
+        }
+      }
+
+      drawFabric();
+    };
+  }
+
+  const fabricPanels = Array.from(sky.querySelectorAll('.info-panel'), createFabricPanel);
+
+  const frame = now => {
+    const dt = clamp((now - (last || now)) / 1000, 0.001, 0.05);
+    last = now;
+    const T = now / 1000;
+    if (zoom !== targetZoom) {
+      zoom += (targetZoom - zoom) * (reduce ? 1 : 1 - Math.exp(-dt * 12));
+      if (Math.abs(targetZoom - zoom) < .001) zoom = targetZoom;
+      // Move the scene towards the eye while retaining each kite's own depth.
+      cameraDepth = PERSP * (1 - 1 / zoom);
+    }
+    S.sp = clamp(S.sp + dt * (S.open ? 1 : -CAR.closeRate) / SPAN, 0, 1);
+    if (!S.open && S.sp === 0) mobilePan = 0;
+    displayedPan = mobilePan * S.sp;
+
+    /* 펼쳐진 정도를 css 에 넘긴다. 꼬리가 나타나는 것, 책 두께가 걷히는 것,
+       연이 가운데에서 위로 올라가는 것이 전부 여기에 매달려 있다 */
+    if (S.sp !== spLast) {
+      stage.style.setProperty('--sp', S.sp.toFixed(4));
+      spLast = S.sp;
+    }
+
+    /* 0. 돌풍 : 느리게 세기가 바뀌는 바람 × 잘게 떠는 성분.
+          연과 꼬리가 같은 돌풍을 맞으므로 함께 움찔한다. */
+    // 바람이 아주 멎는 순간은 없다 (바닥을 깔아 둬야 멈춰 보이지 않는다)
+    // 날씨가 바뀌어도 바람은 천천히 바뀐다 (툭 세지면 고장 난 것처럼 보인다)
+    windGain += (windWant - windGain) * (1 - Math.exp(-dt / 2.5));
+
+    const [g1, g2] = gustAt(T);   // 줄연 칸들도 같은 돌풍을 늦게 받아 쓴다
+    for (const animate of fabricPanels) animate(T, g1);
+    /* 펼치면 연의 비행 움직임을 많이 줄인다 — 다만 바람이 불면
+       그만큼은 남겨 둔다. 다 펼친 채 돌처럼 굳어 있으면 어색하고,
+       진짜 연이라면 바람을 타고 느릿느릿 흔들리고 있어야 한다.
+       앞 숫자가 '바람이 없어도 남는 양', 뒤 숫자가 '바람이 더해 주는 양'.
+         잔잔(0km/h)  0.38
+         보통(12km/h) 0.58
+         거셈(35km/h) 0.98   접혀 있을 때만큼 너울거린다 */
+    const windSway = 0.38 + 0.60 * clamp((windGain - 0.45) / 2.15, 0, 1);
+    const flightMotion = 1 - (1 - windSway) * S.sp;
+    const calm = (S.grab ? CFG.holdCalm : 1) * flightMotion;
+
+    const wind = reduce ? 0.45
+               : Math.max(0.22, (0.62 + 0.3 * fbm(T * 0.1, 11)
+                                 + CFG.gustWind * g1) * windGain);
+
+    /* 1. 연이 흘러다니는 궤적 — 느린 잡음.
+          첫 프레임 값을 빼 두면 늘 화면 한가운데에서 시작한다. */
+    const raw = reduce ? { x: 0, y: 0, z: 0 } : {
+      x: fbm(T * CFG.flow,        1),
+      y: fbm(T * CFG.flow * 1.27, 2),
+      z: fbm(T * CFG.flow * 0.83, 3)
+    };
+    if (!air0) air0 = raw;
+    /* 다 펼친 그림은 '화면 한가운데 놓인 한 장' 으로 읽혀야 한다. 흘러다니는
+       몫(roam)을 그대로 두면 좌우 여백이 ±60px 씩 천천히 오가서 가운데에
+       있지 않은 것처럼 보인다. 그래서 펼친 만큼 그 몫을 줄인다.
+       돌풍에 움찔하는 몫(S.jx)과 칸마다의 흔들림은 그대로라 굳지 않는다. */
+    const roamHold = 1 - .75 * S.sp;
+    const air = {
+      x: (raw.x - air0.x) * CFG.roamX * vw * flightMotion * roamHold,
+      y: (raw.y - air0.y) * CFG.roamY * vh * flightMotion * roamHold,
+      z: (raw.z - air0.z) * CFG.roamZ * flightMotion
+    };
+
+    /* 2. 손으로 끌어낸 양만 따로 다룬다 (놓으면 천천히 0 으로 녹는다) */
+    if (S.grab && S.grab.kind === 'tail') aimTail();
+    if (S.grab) {
+      const ht = S.grab.kind === 'tail' ? CFG.tailHold : CFG.holdTime;
+      S.offX = smooth(S.offX, S.grab.tx - air.x, ht, dt, 'ox');
+      S.offY = smooth(S.offY, S.grab.ty - air.y, ht, dt, 'oy');
+    } else {
+      S.offX = smooth(S.offX, 0, CFG.letGo, dt, 'ox');
+      S.offY = smooth(S.offY, 0, CFG.letGo, dt, 'oy');
+    }
+
+    const nx = air.x + S.offX, ny = air.y + S.offY;
+    const ivx = (nx - S.x) / dt, ivy = (ny - S.y) / dt;      // 실제 속도 (px/s)
+    S.x = nx;  S.y = ny;
+    S.z = smooth(S.z, air.z, 0.9, dt, 'z');
+
+    // 자세용으로 속도를 다듬는다 (튀는 값이 자세로 새지 않게)
+    const a = 1 - Math.exp(-dt / 0.22);
+    S.vxs += (ivx - S.vxs) * a;
+    S.vys += (ivy - S.vys) * a;
+
+    /* 2-b. 돌풍에 잘게 떤다. 궤적·손과 따로 두고 그림에만 더하기 때문에
+            아무리 떨어도 손을 따라오는 느낌이 흐트러지지 않는다. */
+    S.jx = smooth(S.jx, (g1 * 0.62 + g2 * 0.38) * CFG.jitterX * kwPx * calm,
+                  0.34, dt, 'jx');
+    S.jy = smooth(S.jy, ((g2 * 0.58 + g1 * 0.24) * CFG.jitterY
+                         - Math.max(0, g1) * CFG.lift) * kwPx * calm,
+                  0.38, dt, 'jy');
+
+    /* 3. 회전 — 돌던 기세는 공기 저항으로 줄고, 바람이 정면으로 되돌린다.
+          과감쇠로 맞춰 두어 왕복(흔들림)이 생기지 않는다. */
+    if (!S.grab) {
+      const front = Math.round(S.rotY / 360) * 360;
+      S.vRotY += (front - S.rotY) * CFG.faceTorque * dt;
+      S.vRotY *= Math.exp(-dt / CFG.spinDecay);
+      S.rotY  += S.vRotY * dt;
+      if (Math.abs(S.vRotY) < 0.05 && Math.abs(front - S.rotY) < 0.05) {
+        S.rotY = front;  S.vRotY = 0;
+      }
+    }
+
+    /* 4. 자세는 '지금 가고 있는 방향'에서 나온다 (따로 흔들지 않는다) */
+    const sway  = reduce ? 0 : fbm(T * 0.067 + 3.1, 4) * 3.2;   // 바람에 비스듬히
+    const roll  = clamp(-S.vxs * CFG.bank, -14, 14) + (reduce ? 0 : fbm(T * 0.079, 5) * 2.6);
+    const pitch = CFG.pitchBias + clamp( S.vys * CFG.tilt, -9, 9)
+                + (reduce ? 0 : fbm(T * 0.073 + 5.7, 6) * 2.2);
+    S.rotZ = smooth(S.rotZ, roll,  0.68, dt, 'rz');
+    S.rotX = smooth(S.rotX, pitch, 0.76, dt, 'rx');
+
+    /* 4-b. 바람결에 기우는 각도. 잡음을 그대로 각도에 쓰면 덜덜 떠는 것처럼
+            보이므로, 여기서도 한 번 더 완만하게 눌러서 더한다. */
+    const ge = CFG.gustEase;
+    S.jYaw   = smooth(S.jYaw,   (g1 * 0.68 + g2 * 0.32) * CFG.gustYaw   * calm, ge, dt, 'jy1');
+    S.jRoll  = smooth(S.jRoll,  (g2 * 0.66 + g1 * 0.34) * CFG.gustRoll  * calm, ge, dt, 'jr');
+    S.jPitch = smooth(S.jPitch, (g1 * 0.58 + g2 * 0.42) * CFG.gustPitch * calm, ge, dt, 'jp');
+
+    let rx = S.rotX * flightMotion + S.jPitch;
+    let ry = S.rotY + sway * flightMotion + S.jYaw;
+    let rz = S.rotZ * flightMotion + S.jRoll;
+
+    /* 5. 호버 */
+    hitTest();
+    S.scale = smooth(S.scale, (S.hover || S.grab) ? CFG.hoverScale : 1, 0.2, dt, 'sc');
+
+    /* 5-b. 커서가 올라가면 만지는 쪽이 눌리듯 기운다.
+            연 한가운데를 0, 가장자리를 ±1 로 보고 그만큼 기울이고 끌어당긴다. */
+    let tlx = 0, tly = 0, ttx = 0, tty = 0;
+    if (ptr.on && (S.hover || S.grab)) {
+      const kr = kite.getBoundingClientRect();
+      const nx = clamp((ptr.x - (kr.left + kr.width  / 2)) / (kr.width  / 2 || 1), -1, 1);
+      const ny = clamp((ptr.y - (kr.top  + kr.height / 2)) / (kr.height / 2 || 1), -1, 1);
+      tlx =  nx * kwPx * CFG.touchLean;
+      tly =  ny * kwPx * CFG.touchLean * 0.82;
+      // letter.html 의 봉투와 같게 — 손이 닿은 자리가 뒤로 눌려 들어간다.
+      // 부호를 뒤집으면 닿은 자리가 앞으로 들린다.
+      ttx = -ny * CFG.touchTiltX;
+      tty =  nx * CFG.touchTiltY;
+    }
+    S.hx  = smooth(S.hx,  tlx, CFG.touchEase, dt, 'hvx');
+    S.hy  = smooth(S.hy,  tly, CFG.touchEase, dt, 'hvy');
+    S.hrx = smooth(S.hrx, ttx, CFG.touchEase, dt, 'hvrx');
+    S.hry = smooth(S.hry, tty, CFG.touchEase, dt, 'hvry');
+
+    rx += S.hrx;
+    ry += S.hry;
+
+    /* 5-c. 종이 한 장이 바람에 떠는 팔랑임. 바람이 셀수록 더 떤다. */
+    const fw = 0.45 + 0.55 * wind;
+    const fa = reduce ? 0 : gust(T * CFG.flutRate + 31.7, 61);
+    const fb = reduce ? 0 : gust(T * CFG.flutRate * 1.57 + 8.3, 62);
+    S.fYaw  = smooth(S.fYaw,  fa * CFG.flutYaw  * fw, 0.10, dt, 'fy');
+    S.fRoll = smooth(S.fRoll, fb * CFG.flutRoll * fw, 0.10, dt, 'fr');
+    ry += S.fYaw * flightMotion;
+    rz += S.fRoll * flightMotion;
+
+    lightFaces(rx, ry, rz);
+
+    /* 5-b. 펼치면 줄 전체가 화면 가운데 오도록 맨 앞 연이 비켜 준다 */
+    // 접혀 있을 때는 꼬리를 생각해 조금 위. 펼치면 그 보정을 되돌리고
+    // 줄 전체가 화면 가운데 오도록 맨 앞 연이 비켜 준다
+    const half = cars.length * 0.5;
+    const up = lift;                                // css 에서 올려 둔 만큼
+    recenter(now);                                  // 전체가 한가운데 오도록 보정
+    /* 맨 앞 연(책 표지)이 화면 밖으로 나가지 않게 한다.
+       펼치면 연은 왼쪽으로 비켜서는데, 중앙 보정(midX)까지 더해지면
+       화면을 넘어가 버린다. 넘어가려 하면 한계선에서 멈추고,
+       넘친 비율만큼 한 칸 간격도 같이 줄여 줄 전체를 좁게 편다.
+       (앞만 당기고 뒤는 그대로 두면 간격이 벌어져 어색하다) */
+    // 가운데 보정은 한 걸음씩 '툭' 들어가지 않고 계속 흘러 들어간다
+    midX = smooth(midX, midTX, 0.5, dt, 'mx');
+    midY = smooth(midY, midTY, 0.5, dt, 'my');
+    const fit = fitLine(midX);
+    const wantX = fit.wantX;
+    /* 좁히는 비율은 펼침보다 먼저 자리를 잡아야 한다. 1.0 초(≈3 초면 수렴)
+       로 두면 줄이 다 펴진 뒤에도 19% 가 더 좁혀지면서, 맨 뒤 칸이 150px
+       나 되돌아온다 — '훅 나갔다가 제자리를 찾아가는' 게 이것이었다.
+       0.3 초면 펼치는 동안(≈2 초)에 이미 다 좁혀져서, 칸들이 처음부터
+       제 자리로 곧장 날아간다. */
+    squeeze = smooth(squeeze, fit.squeeze, 0.3, dt, 'sqz');
+    stepXe = stepX * squeeze;
+    stepYe = vw <= 760 ? stepY : stepY * squeeze;
+
+    S.cx = smooth(S.cx, wantX * squeeze * S.sp, 0.32, dt, 'ccx');
+    const trainCenterY = vw <= 760 ? vh * .16 : -stepY * half * squeeze + up + midY * squeeze;
+    S.cy = smooth(S.cy, trainCenterY * S.sp,
+                  0.32, dt, 'ccy');
+    const hx = S.x + S.jx + S.cx, hy = S.y + S.jy + S.cy;
+
+    const coverDepth = S.z + cameraDepth;
+    const coverPan = displayedPan * (1 - coverDepth / PERSP);
+    kite.style.transform =
+      `translate3d(${(hx + S.hx).toFixed(2)}px, ${(hy + S.hy + coverPan).toFixed(2)}px, ${coverDepth.toFixed(2)}px) ` +
+      `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) ` +
+      `scale(${S.scale.toFixed(4)})`;
+
+    /* 6. 꼬리 */
+    const facing = Math.cos(ry * Math.PI / 180) >= 0 ? 1 : -1;
+    const dragX  = clamp(-S.vxs / 60 * unit * CFG.tailDrag, -9, 9);
+    const dragY  = clamp(-S.vys / 60 * unit * CFG.tailDrag * 0.8, -7, 7);
+
+    if (HAS_TAIL) {
+      const grabbed = S.grab && S.grab.kind === 'tail' && S.grab.tip;
+      let steps = Math.max(1, Math.min(2, Math.round(dt / 0.0167)));
+      while (steps-- > 0) {
+        for (let r = 0; r < 3; r++)
+          stepRope(ropes[r], r, now, wind, facing, dragX, dragY,
+                   grabbed && S.grab.rope === r ? S.grab.node : -1,
+                   grabbed ? S.grab.tip : null);
+      }
+      for (let r = 0; r < 3; r++) drawStrand(ropes[r], r, now);
+    }
+
+    /* 7. 줄연 */
+    stepTrain(now, T, dt, wind, hx, hy, rx, ry, rz);
+
+    /* 8. 종이가 휘는 결. 결이 느리게 흐르므로 두 프레임에 한 번만 다시
+          그려도 눈에는 똑같고, 그리는 값은 절반으로 준다. */
+    const windLevel = clamp((windGain - 0.45) / 2.15, 0, 1);
+    const waveGain = 0.5 + 0.8 * windLevel;
+    if (bendCover) bendCover(T, dt, wind * waveGain, rx, ry, rz);
+    S.bflip = !S.bflip;
+    if (!reduce) {
+      // Keep each sheet's projected segments facing forward in strong gusts.
+      const power = Math.min(2.55, (0.55 + 0.75 * wind) * 0.9 * waveGain);
+      const drawn = drawTrainMesh && drawTrainMesh(T, power);
+      if (!drawn && S.bflip && S.sp > 0.02)
+        for (const car of cars) drawSheet(car.sheet, T, power);
+    }
+
+    raf = requestAnimationFrame(frame);
+  };
+
+  /* 잡기 ----------------------------------------------------------- */
+  const centerOf = () => {
+    const r = stage.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2 + displayedPan];
+  };
+
+  // 연이 움직이는 동안에도 호버가 어긋나지 않게 매 프레임 직접 짚어본다
+  // (브라우저의 enter/leave 는 포인터가 멈춰 있으면 갱신되지 않는다)
+  const onMove = e => {
+    if (mobileSwipe?.id === e.pointerId) {
+      const dx = e.clientX - mobileSwipe.x, dy = e.clientY - mobileSwipe.y;
+      if (!mobileSwipe.scrolling && Math.max(Math.abs(dx), Math.abs(dy)) >= 8) {
+        if (Math.abs(dy) < Math.abs(dx)) mobileSwipe = null;
+        else {
+          mobileSwipe.scrolling = true;
+          carDown = null;
+          S.grab = null;
+          sky.classList.remove('held');
+        }
+      }
+      if (mobileSwipe?.scrolling) {
+        mobilePan = clamp(mobileSwipe.start + dy, mobileSwipe.min, mobileSwipe.max);
+        return;
+      }
+    }
+    if (!S.grab || e.pointerId !== S.grab.id) return;
+    S.grab.cx = e.clientX;  S.grab.cy = e.clientY;
+
+    if (S.grab.kind === 'body') {                     // 연을 쥐면 연이 따라온다
+      const [cx, cy] = centerOf();
+      S.grab.tx = (e.clientX - cx) / zoom - S.grab.offX;
+      S.grab.ty = (e.clientY - cy) / zoom - S.grab.offY;
+    }                                                 // 천을 쥐면 aimTail 이 맡는다
+
+    S.grab.moved = Math.max(S.grab.moved,
+      Math.hypot(e.clientX - S.grab.sx, e.clientY - S.grab.sy));
+
+    const nowT = performance.now();
+    const dtm  = Math.max(8, nowT - S.grab.last);
+    S.grab.last = nowT;
+    const dx = e.clientX - S.grab.px;
+    S.grab.px = e.clientX;
+
+    const k = S.grab.kind === 'tail' ? CFG.tailSpin : 1;
+    S.rotY += dx * CFG.spinPerPx * k;                 // 손끝 그대로 돈다
+    const w = dx * CFG.spinPerPx * k / (dtm / 1000);  // 도/초
+    S.grab.spin = S.grab.spin * 0.7 + w * 0.3;        // 놓을 때 남길 기세
+  };
+
+  const ptr = { x: -1, y: -1, on: false };
+  window.addEventListener('pointermove', e => {
+    ptr.x = e.clientX;  ptr.y = e.clientY;  ptr.on = true;
+    onMove(e);
+  }, { passive: true });
+  /* 잡히는 곳은 연 그 자체 + 꼬리 천.
+     (3D 변환된 요소는 브라우저 히트테스트에 사각지대가 있어 직접 짚는다) */
+  const onBody = (x, y) => {
+    const r = kite.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  };
+  const onKite = (x, y) => onBody(x, y) || !!tailHit(x, y);
+  const hitTest = () => {
+    if (!ptr.on) return;
+    if (openIdx >= 0) {                              // 설명창이 열려 있으면 쉰다
+      S.hover = false;  S.pick = -1;
+      sky.classList.remove('over', 'pick');
+      return;
+    }
+    S.hover = S.grab ? true : onKite(ptr.x, ptr.y);
+    S.pick  = (S.hover || S.grab) ? -1 : carAt(ptr.x, ptr.y);
+    sky.classList.toggle('over', S.hover && !S.grab);
+    sky.classList.toggle('pick', S.pick >= 0);
+  };
+
+  let carDown = null, mobileSwipe = null;
+
+  const mobileScrollBounds = () => {
+    const cards = [kite, ...cars.map(car => car.el)];
+    const bounds = cards.map(card => card.getBoundingClientRect());
+    const top = Math.min(...bounds.map(rect => rect.top)) - displayedPan;
+    const bottom = Math.max(...bounds.map(rect => rect.bottom)) - displayedPan;
+    return {
+      min: Math.min(0, vh - 92 - bottom),
+      max: Math.max(0, Math.min(140, vh * .2) - top)
+    };
+  };
+
+  sky.addEventListener('wheel', e => {
+    if (!S.open || S.sp < 1 || S.grab || openIdx >= 0 || e.ctrlKey) return;
+    if (e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .work')) return;
+    if (menu.querySelector('[aria-expanded="true"]') || !e.deltaY) return;
+    e.preventDefault();
+    const units = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? vh : 1;
+    if (vw <= 760) {
+      const { min, max } = mobileScrollBounds();
+      mobilePan = clamp(mobilePan - e.deltaY * units, min, max);
+      return;
+    }
+    const delta = clamp(e.deltaY * units, -160, 160);
+    targetZoom = clamp(targetZoom * Math.exp(-delta * .0018), 1, 2.4);
+  }, { passive: false });
+
+  sky.addEventListener('click', e => {
+    if (!menu.querySelector('[aria-expanded="true"]') || openIdx >= 0) return;
+    if (e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .work')) return;
+    const overMobileMenu = mobileMenu.matches && menuToggle.getAttribute('aria-expanded') === 'true';
+    if (!overMobileMenu && (onKite(e.clientX, e.clientY) || carAt(e.clientX, e.clientY) >= 0)) return;
+    closeMenuPanel();
+  });
+
+  sky.addEventListener('pointerdown', e => {
+    if (openIdx >= 0 || e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode')) return;
+    if (menuToggle.getAttribute('aria-expanded') === 'true') return;
+    if (vw <= 760 && S.open && S.sp >= .9 && e.isPrimary) {
+      const { min, max } = mobileScrollBounds();
+      mobileSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY, start: mobilePan, min, max, scrolling: false };
+    }
+    const body = onBody(e.clientX, e.clientY);
+    const hit  = body ? null : tailHit(e.clientX, e.clientY);
+    if (!body && !hit) {
+      const ci = carAt(e.clientX, e.clientY);        // 뒤 연을 눌렀나
+      if (ci >= 0) {
+        carDown = { i: ci, x: e.clientX, y: e.clientY, t: performance.now() };
+        e.preventDefault();
+      }
+      return;
+    }
+    e.preventDefault();
+    try { sky.setPointerCapture(e.pointerId); } catch (_) { /* 포인터가 이미 떠난 경우 */ }
+    sky.classList.add('held');
+    const [cx, cy] = centerOf();
+    S.grab = {
+      id: e.pointerId,
+      kind: body ? 'body' : 'tail',
+      px: e.clientX,
+      cx: e.clientX, cy: e.clientY,
+      offX: (e.clientX - cx) / zoom - (S.x + S.jx),
+      offY: (e.clientY - cy) / zoom - (S.y + S.jy),
+      tx: S.x, ty: S.y,
+      rope: hit ? hit.rope : 0,
+      node: hit ? hit.node : 0,
+      tip: null, spin: 0, last: performance.now(),
+      t0: performance.now(), sx: e.clientX, sy: e.clientY, moved: 0
+    };
+    S.vRotY = 0;
+    hint.classList.add('gone');
+  });
+
+  const onUp = e => {
+    if (mobileSwipe?.id === e.pointerId) {
+      const scrolling = mobileSwipe.scrolling;
+      mobileSwipe = null;
+      if (scrolling) return;
+    }
+    if (carDown) {                                   // 끌지 않고 눌렀으면 설명창
+      const d  = Math.hypot(e.clientX - carDown.x, e.clientY - carDown.y);
+      const dt = performance.now() - carDown.t;
+      const i  = carDown.i;
+      carDown = null;
+      // 뒤표지는 책을 덮는 자리다 — 누르면 줄연이 접힌다
+      if (d < 8 && dt < 450) {
+        if (cars[i] && cars[i].bare) toggleTrain();
+        else openWork(i);
+      }
+      return;
+    }
+    if (!S.grab || e.pointerId !== S.grab.id) return;
+
+    // 끌지 않고 톡 누른 거라면 펼치기 / 접기
+    if (S.grab.kind === 'body' && S.grab.moved < 7 &&
+        performance.now() - S.grab.t0 < 350) toggleTrain();
+
+    const cap = S.grab.kind === 'tail' ? CFG.tailFling : 220;
+    S.vRotY = clamp(S.grab.spin, -cap, cap);
+    // 손에서 떠난 기세는 조금만 남긴다 (휙 날아가 버리지 않게)
+    V.ox = (V.ox || 0) * 0.45;
+    V.oy = (V.oy || 0) * 0.45;
+    S.grab  = null;
+    sky.classList.remove('held');
+  };
+
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  sky.addEventListener('dragstart', e => e.preventDefault());
+
+  /* 탭이 가려지면 멈춘다. 배경에서 계속 그리면 브라우저가 메모리를 회수하면서
+     페이지를 통째로 다시 불러오는 일이 생긴다. */
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    } else if (!raf) {
+      last = 0;                                     // 돌아왔을 때 dt 가 튀지 않게
+      raf = requestAnimationFrame(frame);
+    }
+  });
+
+  window.addEventListener('resize', measure);
+  setTimeout(() => hint.classList.add('gone'), 8000);
+
+  /* 개발용 */
+  window.__yeon = { S, CFG, CAR, ptr, ropes, PR, cars, calibrate, toCloth, tailHit,
+                    turn(d) { S.vRotY = d; },
+                    toggle() { toggleTrain(); },
+                    carAt, openWork, closeWork, sheets, drawSheet, BEND,
+                    get openIdx() { return openIdx; },
+                    get step() { return [stepX, stepY, zHead, zStep, tiltCap]; } };
+
+  measure();
+  raf = requestAnimationFrame(frame);
+})();

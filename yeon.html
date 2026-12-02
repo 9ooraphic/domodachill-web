@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>연 — domodachill</title>
+  <meta name="description" content="domodachill 프로젝트 — 연">
+  <link rel="stylesheet" href="assets/css/yeon.css?v=28">
+
+  <!-- Adobe Fonts : proxima-nova-hangeul, adobe-garamond-pro -->
+  <script>
+    (function (d) {
+      var config = { kitId: 'qdt5ege', scriptTimeout: 3000, async: true },
+        h = d.documentElement,
+        t = setTimeout(function () {
+          h.className = h.className.replace(/\bwf-loading\b/g, '') + ' wf-inactive';
+        }, config.scriptTimeout),
+        tk = d.createElement('script'), f = false,
+        s = d.getElementsByTagName('script')[0], a;
+      h.className += ' wf-loading';
+      tk.src = 'https://use.typekit.net/' + config.kitId + '.js';
+      tk.async = true;
+      tk.onload = tk.onreadystatechange = function () {
+        a = this.readyState;
+        if (f || a && a != 'complete' && a != 'loaded') return;
+        f = true; clearTimeout(t);
+        try { Typekit.load(config); } catch (e) {}
+      };
+      s.parentNode.insertBefore(tk, s);
+    })(document);
+  </script>
+</head>
+<body>
+  <main class="sky" id="sky">
+    <!-- 하늘 배경 : 시간에 따라 색이 바뀌는 그라디언트 (assets/js/sky.js)
+
+         예전에는 배경 영상(sky_bg_web.mp4)을 썼다. 그 파일은 지금 이 폴더에
+         없다. 영상으로 되돌리거나 그라디언트 위에 겹쳐 쓰고 싶으면 파일을
+         먼저 다시 넣고, 그 다음 아래 네 줄의 주석을 풀어야 한다.
+
+         <video class="sky-bg" id="skyVideo" autoplay muted loop playsinline preload="auto" aria-hidden="true">
+           <source src="sky_bg_web.mp4" type="video/mp4">
+         </video>
+    -->
+    <div class="sky-bg" id="skyBg" aria-hidden="true"></div>
+
+    <button class="menu-toggle" id="menuToggle" type="button" aria-controls="yeonMenu"
+            aria-expanded="false" aria-label="메뉴 열기"><span aria-hidden="true"></span></button>
+    <nav class="yeon-menu" id="yeonMenu" aria-label="연 메뉴" lang="en">
+      <button id="aboutToggle" type="button" aria-controls="aboutPanel" aria-expanded="false">About</button>
+      <button id="booksFlyToggle" type="button" aria-controls="booksFlyPanel" aria-expanded="false">When Books Fly</button>
+      <button type="button" aria-pressed="false">Gallery</button>
+    </nav>
+
+    <button type="button" class="page-mode" id="pageMode" role="switch"
+            aria-label="글 버전" aria-checked="false" hidden></button>
+
+    <section class="info-panel" id="aboutPanel" aria-labelledby="aboutToggle" inert>
+      <button class="info-close" id="aboutClose" type="button" aria-label="About 닫기"></button>
+      <div class="info-content">
+        <img class="info-image" src="domodachill_about_cloth.svg" alt="도모다칠 로고와 일곱 캐릭터" width="293" height="293">
+        <p>도모다칠은 일본어로 친구를 뜻하는 ‘도모다치(ともだち)’와 숫자 ‘7’을 합쳐 만든 이름으로, 7명의 친구가 함께하는 그래픽 디자인 소모임입니다. 디자인을 좋아한다는 이유 하나로 모인 우리는 11/11(수)-&#8203;12/9(수)까지 약 5주동안 함께 작업하고, 서로의 생각을 나누며, 하나의 프로제트를 만들었습니다!</p>
+      </div>
+    </section>
+
+    <section class="info-panel" id="booksFlyPanel" aria-labelledby="booksFlyToggle" inert>
+      <button class="info-close" type="button" aria-label="When Books Fly 닫기"></button>
+      <div class="info-content">
+        <img class="info-image" src="WBF_image.jpg" alt="하늘을 나는 책 프로젝트 사진" width="1778" height="1422">
+        <p>하늘을 나는 책을 만들었어요! 항상 고개를 숙여 읽던 책을 하늘을 바라보며 읽음으로써, 몸의 균형을 맞춥니다. 우리가 만든 책에 대해 자세한 내용은 책을 통해 봐주세요~</p>
+      </div>
+    </section>
+
+    <!-- 연 : 앞면 / 뒷면 / 꼬리가 한 덩어리로 3D 회전한다 -->
+    <div class="stage" id="stage">
+
+      <!-- 줄연 : 눌러서 펼치면 뒤로 이어 달리는 연들 (JS 가 채운다) -->
+      <div class="train" id="train" aria-hidden="true"></div>
+
+      <div class="kite" id="kite">
+        <img class="face front" src="bookcover.svg" alt="연 앞면" draggable="false">
+        <div class="face back" aria-hidden="true"></div>
+
+        <!-- 책 두께 : 제본(왼쪽) / 책배(오른쪽) / 위·아래 -->
+        <div class="edge side spine"   aria-hidden="true"></div>
+        <div class="edge side fore"    aria-hidden="true"></div>
+        <div class="edge cap  cap-top" aria-hidden="true"></div>
+        <div class="edge cap  cap-bot" aria-hidden="true"></div>
+
+        <!-- 꼬리를 뺐다.
+
+             다시 달고 싶으면 아래 주석을 풀고, yeon.css 의 --lift 를 0.32 로
+             되돌리면 된다. yeon.js 는 이 svg 가 있으면 알아서 꼬리를 되살린다.
+
+             끈 3가닥(x = 0 / 982 / 1964)에 자음이 매달려 바람에 날린다.
+        <svg class="tail" id="tail" viewBox="0 0 1964 2772" aria-hidden="true">
+          <g class="strand" id="strand0"></g>
+          <g class="strand" id="strand1"></g>
+          <g class="strand" id="strand2"></g>
+        </svg>
+        -->
+      </div>
+    </div>
+    <!-- 작품 설명 : 뒤 연을 누르면 포스터가 커지면서 열린다 -->
+    <div class="work" id="work" hidden>
+      <button class="work-x" id="workX" type="button" aria-label="닫기"></button>
+      <div class="work-row">
+        <img class="work-sheet" id="workSheet" alt="" draggable="false">
+        <div class="work-text" id="workText">
+          <div class="work-heading">
+            <h2 class="work-title" id="workTitle"></h2>
+            <span class="work-instagram" id="workInstagram" hidden></span>
+          </div>
+          <p class="work-lead"  id="workLead"></p>
+          <p class="work-body"  id="workBody"></p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="assets/js/sky.js"></script>
+  <script src="assets/js/weather.js?v=2"></script>
+  <script src="assets/js/works.js"></script>
+  <script src="assets/js/yeon.js?v=31"></script>
+
+  <!-- ─── 임시 테스트용 시간바 ───────────────────────────────────────
+       24시간 동안 하늘이 어떻게 변하는지 보는 용도입니다.
+       다 보셨으면 아래 한 줄만 지우면 흔적 없이 사라집니다. -->
+  <script src="assets/js/sky-debug.js"></script>
+</body>
+</html>
