@@ -35,8 +35,12 @@
 
 html, body { height: 100%; margin: 0; }
 
+/* 캔버스 색 = 하늘 맨 위 색. iOS Safari 는 이 색으로 상태바 쪽을 칠하므로
+   그라디언트 위끝과 자연스럽게 이어진다 */
+html { background: var(--sky-1); }
+
 body {
-  background: var(--sky-2);     /* 그라디언트가 칠해지기 전의 하늘색 */
+  background: transparent;      /* 하늘은 아래 .sky-bg 가 칠한다 */
   color: var(--ink);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
@@ -54,7 +58,6 @@ body {
   overflow: hidden;
   perspective: 1500px;                 /* 3D 뒤집기용 */
   perspective-origin: 50% 42%;
-  background: var(--sky-2);
 }
 
 .yeon-menu {
@@ -202,10 +205,15 @@ body {
 
 /* 하늘 배경 : 시간에 따라 바뀌는 그라디언트 (색은 sky.js 가 넣는다) */
 .sky-bg {
-  position: absolute;
-  inset: 0;
+  /* 화면 전체에 고정. 높이는 툴바가 접혔을 때(가장 큰) 뷰포트 기준이라
+     iOS Safari 아래 툴바 뒤까지 그라디언트가 끊김 없이 이어진다 */
+  position: fixed;
+  top: 0;
+  left: 0;
   width: 100%;
-  height: 100%;
+  height: 100vh;
+  height: 100lvh;
+  min-height: 100%;
   z-index: 0;
   pointer-events: none;
   user-select: none;

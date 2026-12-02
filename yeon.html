@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>연 — domodachill</title>
   <meta name="description" content="domodachill 프로젝트 — 연">
-  <link rel="stylesheet" href="assets/css/yeon.css?v=28">
+  <link rel="stylesheet" href="assets/css/yeon.css?v=29">
 
   <!-- Adobe Fonts : proxima-nova-hangeul, adobe-garamond-pro -->
   <script>
@@ -32,6 +32,11 @@
   </script>
 </head>
 <body>
+  <!-- 하늘 배경 : .sky 바깥에 fixed 로 두고 화면 전체(100lvh)를 덮는다.
+       .sky 안에 두면 perspective 때문에 .sky 높이(100svh)에서 잘려서,
+       iOS Safari 에서 아래 툴바 뒤로 단색 띠가 한 번 더 보인다. -->
+  <div class="sky-bg" id="skyBg" aria-hidden="true"></div>
+
   <main class="sky" id="sky">
     <!-- 하늘 배경 : 시간에 따라 색이 바뀌는 그라디언트 (assets/js/sky.js)
 
@@ -43,8 +48,6 @@
            <source src="sky_bg_web.mp4" type="video/mp4">
          </video>
     -->
-    <div class="sky-bg" id="skyBg" aria-hidden="true"></div>
-
     <button class="menu-toggle" id="menuToggle" type="button" aria-controls="yeonMenu"
             aria-expanded="false" aria-label="메뉴 열기"><span aria-hidden="true"></span></button>
     <nav class="yeon-menu" id="yeonMenu" aria-label="연 메뉴" lang="en">
