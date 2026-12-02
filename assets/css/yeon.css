@@ -629,6 +629,47 @@ body {
 .work-x::before { transform: rotate(45deg); }
 .work-x::after  { transform: rotate(-45deg); }
 
+/* 이전 / 다음 작품 : 양옆의 가는 꺾쇠 (닫기 X 와 같은 굵기).
+   세로 자리(--nav-y)는 yeon.js 가 포스터 가운데로 맞춘다 */
+.work-nav {
+  position: absolute;
+  top: var(--nav-y, 50%);
+  z-index: 1;
+  width: 52px;
+  height: 72px;
+  margin-top: -36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  opacity: .85;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+.work-prev { left:  clamp(8px, 3vw, 56px); }
+.work-next { right: clamp(8px, 3vw, 56px); }
+
+.work-nav::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  border: solid #fff;
+  border-width: 0 0 2px 2px;
+  filter: drop-shadow(0 1px 6px rgba(10, 25, 45, .45));
+}
+.work-prev::before { transform: translateX(3px)  rotate(45deg); }
+.work-next::before { transform: translateX(-3px) rotate(-135deg); }
+
+.work-nav:hover { opacity: 1; }
+.work-prev:hover { transform: translateX(-3px); }
+.work-next:hover { transform: translateX(3px); }
+.work-nav:focus-visible { outline: 2px solid #fff; outline-offset: -6px; border-radius: 6px; }
+
 @media (max-width: 860px) {
   /* 좁은 화면에서는 글이 포스터 위에 겹쳐 앉으므로 배경을 더 눌러 준다 */
   .work { background: rgba(14, 28, 48, .86); padding: 3vh 18px; }
@@ -639,6 +680,11 @@ body {
     gap: clamp(14px, 3vh, 30px);
   }
   .work-sheet { height: min(46vh, 520px); }
+  /* 포스터 옆 여백이 좁으므로 화살표를 바짝 붙이고 조금 줄인다 */
+  .work-nav { width: 44px; }
+  .work-prev { left:  max(2px, env(safe-area-inset-left)); }
+  .work-next { right: max(2px, env(safe-area-inset-right)); }
+  .work-nav::before { width: 16px; height: 16px; margin: -8px 0 0 -8px; }
   .work-text  { max-width: 100%; padding-bottom: 0; text-align: center; }
   .work-heading { justify-content: center; }
   .work-lead  { margin-bottom: .75em; }

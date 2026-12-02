@@ -1361,8 +1361,12 @@
   const workLead  = document.getElementById('workLead');
   const workBody  = document.getElementById('workBody');
   const workX     = document.getElementById('workX');
+  const workPrev  = document.getElementById('workPrev');
+  const workNext  = document.getElementById('workNext');
+  const workRow   = work && work.querySelector('.work-row');
 
   let openIdx = -1, closeTimer = 0;
+  let openedAt = 0, navAnim = null, navBusy = false;
 
   // 지금 커서 밑에 있는 뒤 연 (앞에서부터 찾는다 — 앞 연이 뒤를 가리므로)
   const carAt = (x, y) => {
@@ -1377,18 +1381,35 @@
   /* 아래 두 숫자는 yeon.css 의 workUp / workDown 길이와 같아야 한다 */
   const OPEN_MS = 600, CLOSE_MS = 400;
 
-  const openWork = async i => {
-    if (!work || openIdx >= 0 || !cars[i] || cars[i].bare) return;
+  const sheetSrc = i => cars[i].img.src || cars[i].img.dataset.src;
+
+  const fillWork = i => {
     const w = WORKS[i] || {};
-    openIdx = i;
     workTitle.textContent = w.title || '';
     workInstagram.textContent = w.instagram || '';
     workInstagram.hidden = !workInstagram.textContent;
     workLead.textContent  = w.lead  || '';
     workBody.textContent  = w.body  || '';
+  };
+
+  /* 양옆 화살표를 포스터 세로 가운데에 맞춘다.
+     (좁은 화면에서는 글이 포스터 밑에 붙어서 화면 가운데와 어긋난다.
+      offsetTop 은 올라오는 애니메이션의 transform 을 무시하므로 제자리 기준이다) */
+  const placeNav = () => {
+    if (!work || work.hidden) return;
+    // .work-row 가 transform 을 가져서 브라우저에 따라 offsetParent 가 되므로 .work 까지 더해 올라간다
+    let y = workSheet.offsetHeight / 2;
+    for (let el = workSheet; el && el !== work; el = el.offsetParent) y += el.offsetTop;
+    work.style.setProperty('--nav-y', y + 'px');
+  };
+
+  const openWork = async i => {
+    if (!work || openIdx >= 0 || !cars[i] || cars[i].bare) return;
+    openIdx = i;
+    fillWork(i);
 
     // 그림이 다 풀린 뒤에 띄운다. 바로 띄우면 한두 프레임이 비어 깜빡인다.
-    const src = cars[i].img.src;
+    const src = sheetSrc(i);
     if (workSheet.getAttribute('src') !== src) workSheet.src = src;
     try { await workSheet.decode(); } catch (e) { /* 캐시에 있으면 그냥 넘어간다 */ }
     if (openIdx !== i) return;
@@ -1397,15 +1418,61 @@
     work.classList.remove('on', 'out');
     work.hidden = false;
     void work.offsetWidth;              // 올라오기 전 자리를 한 번 굳힌다
+    placeNav();
     work.classList.add('on');           // 화면 밑에서 쫀득하게 올라온다
+    openedAt = performance.now();
 
     S.pick = -1;
     sky.classList.remove('over', 'pick');
   };
 
+  /* 작품 넘기기 : 양옆 화살표 · ← → 키 · 손가락으로 옆으로 쓸기.
+     뒤표지(설명 없는 칸)는 건너뛰고, 끝에서 넘기면 처음으로 돌아간다. */
+  const NAV_SHIFT = 56;                 // 옆으로 밀려나는 거리(px)
+  const stepWork = async dir => {
+    if (!work || openIdx < 0 || navBusy || !work.classList.contains('on')) return;
+    if (performance.now() - openedAt < OPEN_MS) return;   // 올라오는 중에는 기다린다
+    const list = cars.map((c, i) => (c.bare ? -1 : i)).filter(i => i >= 0);
+    if (list.length < 2) return;
+    const j = list[(list.indexOf(openIdx) + dir + list.length) % list.length];
+
+    navBusy = true;
+    const src = sheetSrc(j);
+    const pre = new Image();
+    pre.src = src;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches || !workRow.animate;
+    const out = still ? null : workRow.animate(
+      [{ transform: 'translateX(0)', opacity: 1 },
+       { transform: `translateX(${-dir * NAV_SHIFT}px)`, opacity: 0 }],
+      { duration: 170, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+    navAnim = out;
+    await Promise.all([pre.decode().catch(() => {}), out && out.finished.catch(() => {})]);
+
+    if (openIdx < 0) { navBusy = false; return; }          // 그 사이 닫았다
+    openIdx = j;
+    fillWork(j);
+    workSheet.src = src;
+    try { await workSheet.decode(); } catch (e) { /* 이미 풀려 있다 */ }
+    if (openIdx !== j) { navBusy = false; return; }
+
+    if (!still) {
+      const inn = workRow.animate(
+        [{ transform: `translateX(${dir * NAV_SHIFT}px)`, opacity: 0 },
+         { transform: 'translateX(0)', opacity: 1 }],
+        { duration: 300, easing: 'cubic-bezier(.2, .7, .3, 1)' });
+      if (out) out.cancel();
+      navAnim = inn;
+      await inn.finished.catch(() => {});
+    }
+    navAnim = null;
+    navBusy = false;
+    placeNav();
+  };
+
   const closeWork = () => {
     if (!work || openIdx < 0) return;
     openIdx = -1;
+    if (navAnim) { navAnim.cancel(); navAnim = null; }
 
     work.classList.remove('on');
     work.classList.add('out');          // 살짝 치켰다가 아래로 내려간다
@@ -1420,10 +1487,36 @@
 
   if (work) {
     workX.addEventListener('click', closeWork);
-    work.addEventListener('click', e => {
-      if (!e.target.closest('.work-sheet, .work-text')) closeWork();
+    workPrev.addEventListener('click', () => stepWork(-1));
+    workNext.addEventListener('click', () => stepWork(1));
+
+    /* 손가락으로 옆으로 쓸어 넘기기 (.sky 가 touch-action: none 이라 끝까지 받는다) */
+    let swipe = null, swipedAt = 0;
+    work.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' || !e.isPrimary || e.target.closest('button')) return;
+      swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });
+    work.addEventListener('pointerup', e => {
+      if (!swipe || e.pointerId !== swipe.id) return;
+      const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+      swipe = null;
+      if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+      swipedAt = performance.now();
+      stepWork(dx < 0 ? 1 : -1);
+    });
+    work.addEventListener('pointercancel', () => { swipe = null; });
+
+    work.addEventListener('click', e => {
+      if (performance.now() - swipedAt < 400) return;      // 쓸어 넘긴 손가락은 닫기가 아니다
+      if (!e.target.closest('.work-sheet, .work-text, .work-nav')) closeWork();
+    });
+    window.addEventListener('resize', placeNav);
     window.addEventListener('keydown', e => {
+      if (openIdx >= 0 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        stepWork(e.key === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
       if (e.key !== 'Escape') return;
       if (openIdx >= 0) closeWork();
       else if (menu.querySelector('[aria-expanded="true"]')) closeMenuPanel();
