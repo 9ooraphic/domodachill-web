@@ -414,8 +414,104 @@
     root.style.setProperty('--glow-x', c.glowX);
     lum = c.lum;
     if (window.SKY) window.SKY.lum = lum;
+    lastColors = c;
+    edges();
     return c;
   }
+
+  /* ------------------------------------------------------------------ */
+  /* 5-1. iOS Safari 위·아래 막대 색                                        */
+  /*                                                                      */
+  /*    iOS 26 Safari 는 상태바 쪽과 아래 주소창 둘레를 '단색' 으로 칠한다.  */
+  /*    그 색은 화면 맨 위·맨 아래에 붙은 position: fixed 요소의            */
+  /*    background-color 에서 가져온다 (그라디언트는 읽지 않는다).           */
+  /*    그래서 하늘 위끝·아래끝 색을 띤 얇은 띠를 양쪽 끝에 붙여 둔다.       */
+  /*                                                                      */
+  /*     · 띠는 화면 밖으로 8px 빠져 있어서 4px 만 보이고, 그 자리 하늘과    */
+  /*       같은 색이라 눈에는 안 띈다.                                       */
+  /*     · Safari 는 fixed 요소가 붙거나 떨어질 때만 색을 다시 읽는다.       */
+  /*       그래서 색이 바뀌면 띠를 새 노드로 갈아 끼운다.                    */
+  /*     · 메뉴·작품 설명처럼 하늘을 어둡게 덮는 막이 열리면 그만큼 같이     */
+  /*       어둡게 칠한다.                                                   */
+  /* ------------------------------------------------------------------ */
+
+  let lastColors = null;
+  let edgeTop = null, edgeBot = null, edgeKey = '';
+
+  const rgbOf = s => (String(s).match(/[\d.]+/g) || []).map(Number);
+  const rgbCss = v => 'rgb(' + v.map(x => Math.round(Math.max(0, Math.min(255, x)))).join(' ') + ')';
+
+  /* 아래 노을빛(.sky-bg::after, mix-blend-mode: screen)을 아래끝 색에 얹는다.
+     빛은 가운데가 진하고 양옆으로 옅어지므로 가로 평균쯤(0.65)만 얹는다 */
+  const screen = (base, over, a) => base.map((b, k) => b + a * over[k] * (255 - b) / 255);
+  const cover  = (base, over, a) => base.map((b, k) => b * (1 - a) + over[k] * a);
+
+  /* 지금 하늘 위에 깔린 어두운 막들 (화면 전체를 덮는 것만) */
+  function dimmers() {
+    const out = [];
+    const sky = document.getElementById('sky');
+    if (!sky) return out;
+    try {
+      if (sky.matches(':has(.menu-toggle[aria-expanded="true"], .info-panel:not([inert]))')) {
+        const v = rgbOf(getComputedStyle(sky, '::after').backgroundColor);
+        if (v.length === 4 && v[3] > 0) out.push(v);
+      }
+    } catch (_) { /* :has 를 모르는 브라우저 */ }
+    const work = document.getElementById('work');
+    if (work && !work.hidden && work.classList.contains('on')) {
+      const v = rgbOf(getComputedStyle(work).backgroundColor);
+      if (v.length === 4 && v[3] > 0) out.push(v);
+    }
+    return out;
+  }
+
+  function makeEdge(side) {
+    const el = document.createElement('div');
+    el.className = 'safari-edge safari-edge--' + side;
+    el.setAttribute('aria-hidden', 'true');
+    return el;
+  }
+
+  function edges() {
+    const c = lastColors;
+    if (!c || !document.body) return;
+
+    let top = rgbOf(c.css[0]);
+    let bot = screen(rgbOf(c.css[2]), rgbOf(c.glowC), c.glow * 0.65);
+    /* 하늘 아래끝을 이 색 하나로 모아 준다 (.sky-bg-fade). 노을빛은 한쪽만
+       진해서, 그대로 두면 Safari 의 단색 막대와 반대쪽에서 이음매가 보인다 */
+    root.style.setProperty('--sky-edge-b', rgbCss(bot));
+    for (const d of dimmers()) {
+      top = cover(top, d, d[3]);
+      bot = cover(bot, d, d[3]);
+    }
+    const t = rgbCss(top), b = rgbCss(bot);
+    if (t + b === edgeKey && edgeTop && edgeTop.isConnected) return;
+    edgeKey = t + b;
+
+    const nt = makeEdge('top'), nb = makeEdge('bottom');
+    nt.style.backgroundColor = t;
+    nb.style.backgroundColor = b;
+    if (edgeTop) edgeTop.replaceWith(nt); else document.body.append(nt);
+    if (edgeBot) edgeBot.replaceWith(nb); else document.body.append(nb);
+    edgeTop = nt;
+    edgeBot = nb;
+  }
+
+  /* 메뉴·설명·작품 창이 열리고 닫힐 때 다시 칠한다 */
+  let edgeRaf = 0;
+  const edgesSoon = () => {
+    if (edgeRaf) return;
+    edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; edges(); });
+  };
+  const skyEl = document.getElementById('sky');
+  if (skyEl && window.MutationObserver) {
+    new MutationObserver(edgesSoon).observe(skyEl, {
+      subtree: true, attributes: true,
+      attributeFilter: ['class', 'hidden', 'inert', 'aria-expanded']
+    });
+  }
+  window.addEventListener('resize', edgesSoon);   // 좁은 화면 ↔ 넓은 화면에서 막 색이 다르다
 
   /* ------------------------------------------------------------------ */
   /* 6. 실제 시각 따라가기                                                 */

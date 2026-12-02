@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>연 — domodachill</title>
   <meta name="description" content="domodachill 프로젝트 — 연">
-  <link rel="stylesheet" href="assets/css/yeon.css?v=29">
+  <link rel="stylesheet" href="assets/css/yeon.css?v=31">
 
   <!-- Adobe Fonts : proxima-nova-hangeul, adobe-garamond-pro -->
   <script>
@@ -32,10 +32,9 @@
   </script>
 </head>
 <body>
-  <!-- 하늘 배경 : .sky 바깥에 fixed 로 두고 화면 전체(100lvh)를 덮는다.
-       .sky 안에 두면 perspective 때문에 .sky 높이(100svh)에서 잘려서,
-       iOS Safari 에서 아래 툴바 뒤로 단색 띠가 한 번 더 보인다. -->
-  <div class="sky-bg" id="skyBg" aria-hidden="true"></div>
+  <!-- 하늘 배경 : 보이는 화면에 fixed 로 깐다.
+       iOS Safari 의 상태바·주소창 둘레 색은 sky.js 가 붙이는 .safari-edge 띠가 정한다. -->
+  <div class="sky-bg" id="skyBg" aria-hidden="true"><div class="sky-bg-fade"></div></div>
 
   <main class="sky" id="sky">
     <!-- 하늘 배경 : 시간에 따라 색이 바뀌는 그라디언트 (assets/js/sky.js)
@@ -122,7 +121,7 @@
     </div>
   </main>
 
-  <script src="assets/js/sky.js"></script>
+  <script src="assets/js/sky.js?v=2"></script>
   <script src="assets/js/weather.js?v=2"></script>
   <script src="assets/js/works.js"></script>
   <script src="assets/js/yeon.js?v=31"></script>
