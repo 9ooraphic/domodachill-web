@@ -983,13 +983,12 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
     --panel-overscan: 0px;
     inset: 0;
     z-index: 5;
-    width: min(348px, calc(100% - 54px));
-    max-height: calc(100% - 112px);
+    width: min(332px, calc(100% - 66px));
+    max-height: calc(100% - 120px);
     margin: auto;
     transform: none;
     transition: none;
-    /* 날아오고 빠지는 동작의 회전축은 천을 집는 자리, 곧 닫기(X) 버튼이다.
-       (yeon.js 의 pinX/pinY 와 같은 점이어야 한다) */
+    /* 날아오고 빠지는 동작의 회전축은 닫기(X) 버튼이다. */
     transform-origin: calc(100% - 27px) 29px;
   }
   .info-panel:not([inert]) {
@@ -999,13 +998,20 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
   .info-panel.flag-exiting {
     visibility: visible;
   }
-  .info-content { padding: 34px 18px 24px; }
-  .info-image {
-    width: min(100%, 264px);
-    margin-bottom: clamp(16px, 3vh, 24px);
+  .info-content {
+    padding: 32px 17px 22px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
-  /* 끌려 늘어난 몸통이 잘리지 않을 만큼 여유를 둔다 */
-  .cloth-surface { --cloth-padding: 140px; }
+  .info-content p {
+    text-align: start;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  .info-image {
+    width: min(100%, 244px);
+    margin-bottom: clamp(14px, 2.6vh, 22px);
+  }
 }
 
 /* 피씨 : 멈춰 서는 자리는 그대로(오른쪽 가장자리) 두고, 드나드는 모션만

@@ -62,7 +62,7 @@
     const numbers = value.match(/-?[\d.]+/g);
     return numbers && numbers.length >= 6 ? parseFloat(numbers[5]) : null;
   };
-  // 모바일 펼침 때 잘라내는 면은 천 여백(--cloth-padding 140px)을 덮을 만큼 넓게 잡는다
+  // 잘라내는 면은 데스크톱 천 여백(--cloth-padding 140px)까지 덮는다
   const CLOTH_MARGIN = 160;
   function flyFlag(panel, opening) {
     const previous = flagFlights.get(panel);
@@ -2236,9 +2236,6 @@
     const vertices = new Float32Array(stride * (rows + 1) * 5);
     let patchWidth = 0, patchHeight = 0;
     let drawFabric;
-    if (!reduce) {
-      drawFabric = setupFabric();
-    }
 
     function setupFabric() {
       const canvas = document.createElement('canvas');
@@ -2375,7 +2372,8 @@
     let hemY = null, sag = 0, sagRate = 0, shiver = 0, shiverPhase = 0;
     return (time, strength) => {
       const flight = flagFlights.get(clothPanel);
-      if (!drawFabric || !flagMotion.matches || (clothPanel.inert && !flight) ||
+      // 모바일 본문은 브라우저가 직접 조판해 글자가 겹치거나 휘지 않게 한다.
+      if (mobileMenu.matches || reduce || !flagMotion.matches || (clothPanel.inert && !flight) ||
           clothContent.scrollHeight > clothContent.clientHeight) {
         clothPanel.classList.remove('has-cloth');
         trailingWind = 0;
@@ -2384,9 +2382,10 @@
         drag = dragRate = sag = sagRate = shiver = 0;
         return;
       }
+      if (drawFabric === undefined) drawFabric = setupFabric() || null;
+      if (!drawFabric) return;
       const dt = lastFrame ? Math.min(time - lastFrame, .05) : 0;
       lastFrame = time;
-      const pinCorner = mobileMenu.matches;
       patchWidth = clothPanel.offsetWidth / columns;
       patchHeight = clothPanel.offsetHeight / rows;
       const width = patchWidth * columns, height = patchHeight * rows;
@@ -2431,20 +2430,18 @@
       // 맞바람의 세기도 속도에서 나온다 → 멈추면 저절로 잦아든다
       const rush = Math.min(1, Math.abs(speed) / 1150);
       trailingWind += (rush - trailingWind) * (1 - Math.exp(-dt * 7));
-      const breeze = Math.sqrt(windGain) * (.88 + .17 * strength) * (pinCorner ? .44 : 1);
+      const breeze = Math.sqrt(windGain) * (.88 + .17 * strength);
       const phase = time * 2.55 + .48 * Math.sin(time * .71);
       const pinX = width - 27, pinY = 29;
-      const originX = pinCorner ? pinX : width / 2;
-      const originY = pinCorner ? pinY : height / 2;
+      const originX = width / 2;
+      const originY = height / 2;
       for (let row = 0; row <= rows; row++) {
         const v = row / rows;
-        const fromPinY = (row * patchHeight - pinY) / height;
-        let x = width;
-        let z = pinCorner ? 8 * fromPinY * Math.sin(phase - v * 3.4) : 0;
+        let x = width, z = 0;
         for (let step = 0; step <= columns; step++) {
           const col = columns - step;
           const u = col / columns;
-          const free = pinCorner ? Math.min(1, Math.hypot(u - pinX / width, .75 * fromPinY)) : step / columns;
+          const free = step / columns;
           // Angles propagate away from the seam. Integrating along each yarn
           // shortens its projected length when a fold rolls towards the viewer.
           const wave = free * 8.4 - phase + 1.6 * v + .7 * Math.sin(3.8 * v - .55 * time);
@@ -2455,9 +2452,8 @@
             .69 * Math.sin(wave) + .22 * Math.sin(1.8 * wave - 3.4 * v + .37 * time)
             + .12 * Math.sin(3.3 * wave + 4.1 * v)
           );
-          const lift = free * (pinCorner ? .46 : 1) * (8 * Math.sin(wave - .8) + 5 * Math.sin(4 * v + .86 * time));
-          const depth = pinCorner ? Math.min(z, 80) : z;
-          const perspective = 790 / (790 - depth);
+          const lift = free * (8 * Math.sin(wave - .8) + 5 * Math.sin(4 * v + .86 * time));
+          const perspective = 790 / (790 - z);
           const index = (row * stride + col) * 5;
           // 집게에 가까운 실은 거의 바로 따라오고, 먼 실일수록 늦게 끌려온다.
           const gripDistance = Math.hypot(col * patchWidth - pinX, row * patchHeight - pinY);
