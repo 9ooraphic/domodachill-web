@@ -1571,10 +1571,10 @@
                        제자리로. 접혀 있을 때 책 반대쪽으로 휙 잡아채며 놓아도 날린다
        톡 누르기     : 접혀 있으면 실패가 휙 풀리며 책이 펼쳐지고, 펼쳐져 있으면 휙 감으며 접힌다
      눌러 보라는 알림 (.reel.invite) : 얼레와 연이 숨 쉬듯 커졌다 작아지고, 커지기 시작할
-     때마다 얼레 가운데에서 동그란 물결이 하나 퍼진다. 실을 다 풀고 잠깐 가만히 있으면,
-     또는 아직 한 번도 펼쳐 보지 않았을 때 잠깐 가만히 있으면 나온다.
-     돌리는 방향 화살표 (data-turn) : 처음 한 번 펼쳐 보기 전까지만, 지금 돌릴 수 있는 쪽
-     하나만 — 감겨 있으면 오른쪽(풀기), 다 풀었으면 왼쪽(감기).
+     때마다 얼레 가운데에서 동그란 물결이 하나 퍼진다. 접혀 있을 때 잠깐 가만히 있으면
+     나온다 (다 풀었으면 더 빨리). 펼쳤다 접고 돌아와도 똑같이 나온다.
+     돌리는 방향 화살표 (data-turn) : 접혀 있는 동안 늘, 지금 돌릴 수 있는 쪽 하나만 —
+     감겨 있으면 오른쪽(풀기), 다 풀었으면 왼쪽(감기). 펼쳐져 있을 땐 걷는다.
      얼레는 손에 쥔 것처럼 화면 왼쪽 아래에 있다. 펼친 뒤 줄을 따라 넘기면(모바일) 얼레도
      장면과 함께 화면 밖으로 밀려나고, 처음 자리로 돌아오면 다시 들어온다. 피씨에서
      확대하면 화면 가운데에서 바깥으로 밀려난다 (카메라가 다가가는 것과 같다).
@@ -1691,8 +1691,8 @@
     try { navigator.vibrate(strong ? REEL.stop : REEL.buzz); } catch (_) { /* 막혀 있으면 조용히 */ }
   };
 
-  /* 눌러 보라는 알림과 돌리는 방향 화살표 — 처음 한 번 펼쳐 보기 전까지 (everOpened) */
-  let everOpened = false, pokedAt = performance.now(), inviting = false, turnCue = null;
+  /* 눌러 보라는 알림과 돌리는 방향 화살표 — 접혀 있는 동안 */
+  let pokedAt = performance.now(), inviting = false, turnCue = null;
   const poke = () => { pokedAt = performance.now(); };
   for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown'])
     window.addEventListener(type, poke, { capture: true, passive: true });
@@ -1742,12 +1742,12 @@
       reel.style.transform = mx || my ? `translate3d(${mx.toFixed(1)}px,${my.toFixed(1)}px,0)` : '';
     }
     /* 눌러 보라는 알림 : 얼레와 연이 숨 쉬듯 커졌다 작아지고 물결이 퍼진다.
-       실을 다 풀었거나, 아직 한 번도 펼쳐 보지 않았을 때 — 잠깐 가만히 있으면.
+       다 접혀 있을 때 잠깐 가만히 있으면 (다 풀었으면 더 빨리).
        돌리고 있거나 끌고 있을 땐 쉰다 */
     const full = flyTarget >= 1 && fly > .97;
     const quiet = (performance.now() - pokedAt) / 1000;          // 아무것도 안 만진 지 (초)
     const invite = !S.open && S.sp === 0 && !reelHold && !S.grab
-                && (full ? quiet > REEL.inviteFull : !everOpened && quiet > REEL.invite);
+                && quiet > (full ? REEL.inviteFull : REEL.invite);
     if (invite !== inviting) {
       inviting = invite;
       // 물결은 얼레가 커지기 시작할 때마다 하나씩 — css 애니메이션의 박자를 맞춰 준다
@@ -1756,8 +1756,8 @@
     }
     reelPulse = smooth(reelPulse, invite && !reduce ? 1 : 0, .35, dt, 'reelPulse');
     if (reelPulse < 1e-3 && !invite) reelPulse = 0;
-    // 돌리는 방향 화살표 : 처음 펼쳐 보기 전까지, 지금 돌릴 수 있는 쪽 하나만
-    const cue = everOpened || S.open ? '' : flyTarget >= 1 ? 'in' : 'out';
+    // 돌리는 방향 화살표 : 다 접혀 있는 동안 늘, 지금 돌릴 수 있는 쪽 하나만
+    const cue = S.open || S.sp > 0 ? '' : flyTarget >= 1 ? 'in' : 'out';
     if (cue !== turnCue) {
       turnCue = cue;
       reel.dataset.turn = cue;
@@ -1942,7 +1942,6 @@
 
   const toggleTrain = () => {
     S.open = !S.open;
-    if (S.open) everOpened = true;                   // 한 번 펼쳐 봤으면 화살표와 알림은 그만 (다 풀었을 때 알림만 남는다)
     kiteToggle.setAttribute('aria-label', S.open ? '책 덮기' : '책 펼치기');
     if (reel) reel.setAttribute('aria-label', S.open ? '책 덮기' : '책 펼치기');
     if (!S.open) targetZoom = 1;
