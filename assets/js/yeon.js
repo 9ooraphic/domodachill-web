@@ -774,11 +774,12 @@
     zStep:  0.13,   // 그 뒤로 한 장씩 더 물러나는 깊이
 
     /* 접혀 있을 때 뒤 연들이 표지 뒤에서 부채처럼 비어져 나오는 각도 (도).
-       뒤 칸은 원근 때문에 표지보다 1~2 할 작아서, 이만큼은 기울어야
-       모서리가 표지 옆으로 드러난다. 같은 쪽에서 한 장 뒤로 갈 때마다
+       이제 뒤 칸이 표지와 같은 크기로 책 안에 붙어 있어서 조금만 기울어도
+       모서리가 표지 옆으로 드러난다 (예전엔 원근 때문에 1~2 할 작아서
+       4.2 / 1.6 은 기울여야 했다). 같은 쪽에서 한 장 뒤로 갈 때마다
        fanStep 씩 더 벌어져야 바로 앞 장보다 바깥으로 나온다. */
-    fanBase: 4.2,
-    fanStep: 1.6,
+    fanBase: 2.2,
+    fanStep: .9,
     fanSway: 3.2,   // 바람결에 부채가 이쪽저쪽으로 일렁이는 폭 (도)
 
     letGo:  1.3     // 뒤 연을 끌었다 놓으면 제 자리로 돌아가는 시간 (초)
@@ -1117,16 +1118,12 @@
   const drawRib = (r, t, i, k, spread, warp, fitK, fitShift, fan = 0) => {
     /* 포개져 있을 때도 띠는 표지의 양 끝에 매달려 있어야 한다.
 
-       칸은 접혀 있는 동안에도 표지보다 한참 뒤(NEAR)에 서 있다. 눌렀을 때
-       훅 다가오지 않게 하려고 그렇게 둔 건데, 그만큼 원근으로 작게 찍힌다 —
-       재 보니 맨 앞 칸이 표지의 88%, 맨 뒤 칸은 80% 였다. 띠는 제 칸의
-       양 끝에 매달려 있으니, 화면에서는 표지 가장자리보다 6~10% 씩 안으로
-       들어와 앉는다. 칸 일곱의 띠가 모두 그렇게 들어와서 '가운데로 모여
-       있는' 것으로 보이던 까닭이다.
-
-       그래서 접혀 있는 동안에는 매단 자리를 표지와 같은 폭으로 보이도록
-       바깥으로 민다 (fitK·fitShift — 표지와 이 칸의 화면 배율 비).
-       다 펼쳐지면 (1 - spread) 가 0 이라 제 자리 그대로다. */
+       지금은 접혀 있는 칸이 표지와 같은 깊이·같은 크기로 책 안에 붙어
+       있어서 fitK 는 1, fitShift 는 0 이다 — 띠는 제 칸의 밑동 양 끝,
+       곧 표지의 양 끝에 그대로 매달린다. 책을 돌려도 칸과 함께 돈다.
+       (예전처럼 칸이 표지보다 뒤에 서서 작게 찍히는 경우를 위해, 두 배율의
+        비만큼 매단 자리를 바깥으로 미는 셈은 남겨 둔다.
+        다 펼쳐지면 (1 - spread) 가 0 이라 제 자리 그대로다.) */
     const mid = RIB.w / 2;
     const foldedX = mid + (r.cx - mid) * fitK + fitShift;
     /* 띠는 천의 양 끝에 딱 붙어 있다. 다만 꼭 끝에 맞춰 두면 원근 때문에
@@ -1516,19 +1513,20 @@
       const spread = progress * progress * (3 - 2 * progress);
       const blend = (closed, open) => closed + (open - closed) * spread;
       const foldedYaw = Math.round(ry / 360) * 360;
-      /* 크기와 깊이는 표지 자리에서 출발하지 않는다. 표지에서 시작하면
-         펼쳐지는 첫 프레임부터 표지만큼 크게 보이다가 제자리로 물러나며
-         작아진다 — 눈에는 '훅 앞으로 왔다가 빠지는' 것으로 읽힌다.
-         깊이로 앞 칸 11%, 뒤 칸 21%였고, 커서가 표지에 올라가 있으면
-         (누르는 순간이 늘 그렇다) 표지의 hoverScale 4.5% 까지 얹혔다.
-         그래서 둘 다 제자리 가까이에서 출발시킨다(NEAR). 그래도 표지가
-         늘 더 크므로 포개져 있는 동안 뒤 칸이 비어져 나오지 않는다.
-         대신 자리를 잡는 순간에만 아주 살짝 앞으로 나왔다 들어가게 둔다 —
-         그게 없으면 이번엔 툭 멈추는 것처럼 보인다. */
-      const NEAR = .08;                       // 표지 쪽으로 남겨 두는 몫
+      /* 접혀 있을 때 뒤 칸들은 책 안의 종이다. 표지와 같은 깊이·같은 크기로
+         표지에 딱 붙어 있고(아래 translateZ 는 표지 면 기준으로 종이 한
+         장씩 뒤), 표지가 돌면 책째로 같이 돈다.
+         예전에는 표지에서 한참 뒤(연 폭의 0.9 배 남짓)의 화면 깊이에 서
+         있었다. 앞에서 볼 땐 표지 뒤에 숨어 몰랐지만, 책을 옆으로 돌리면
+         종이들이 제자리에서 따로 돌아 옆으로 줄줄이 늘어서 보이고 띠도
+         떨어져 나와 보였다.
+         펼치는 동안에는 이 자리에서 제 자리·제 깊이로 건너가며 작아진다.
+         자리를 잡는 순간에만 아주 살짝 앞으로 나왔다 들어가게 둔다 —
+         그게 없으면 툭 멈추는 것처럼 보인다. */
+      const coverRun = line ? run * zStep : 0;          // 표지가 줄을 따라 나와 있는 깊이
       const rebound = Math.sin(Math.PI * clamp((phase - .55) / .45, 0, 1)) * kwPx * .10;
-      const scale = blend(1 + (S.scale - 1) * NEAR, c.hov);
-      const depth = blend(S.z * NEAR + c.z * (1 - NEAR), c.z) + rebound + cameraDepth;
+      const scale = blend(S.scale, c.hov);
+      const depth = blend(S.z + coverRun, c.z) + rebound + cameraDepth;
       c.mag = PERSP / (PERSP - depth);
 
       /* 접혀 있을 때 : 뒤 연들이 표지 뒤에서 살짝씩 비어져 나와 바람에 흔들린다.
@@ -2067,7 +2065,6 @@
       joinEdge(left, left+cols+1);
       joinEdge(right, right+cols+1);
     }
-    const thicknessRatio = Number(getComputedStyle(kite).getPropertyValue('--book-thickness'));
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(coords), gl.STATIC_DRAW);
     const uv = gl.getAttribLocation(program,'vertex');
@@ -2128,19 +2125,14 @@
       coverWave = { flex, wind: Math.min(2.8, wind), time, w };   // 띠가 같이 타도록
       gl.uniform1f(uniforms.spread,Math.min(1,S.sp*6));
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      /* 두께가 0 에 가까워지면 앞표지와 뒤표지 면이 같은 평면에 놓여
-         깊이 비교가 엎치락뒤치락한다(z-fighting). 그러면 한 삼각형은
-         앞면, 옆 삼각형은 뒷면이 찍혀서 표지가 찢어진 것처럼 보이고
-         그 틈으로 뒤쪽 포스터까지 비친다. 옆면(sideWall)도 납작해져
-         삼각형이 뭉개진다.
-         그래서 다 펼쳐져도 바닥(연 폭의 0.8%)만큼은 남겨 둔다.
-         눈에는 여전히 종이 한 장인데 두 면은 확실히 떨어져 있다. */
-      gl.uniform1f(uniforms.halfThickness,
-                   Math.max(w * .008, w * thicknessRatio * (1 - S.sp) / 2));
+      /* 책은 부피감 없이 종이 한 장이다. 다만 두께가 딱 0 이면 앞표지와
+         뒤표지 면이 같은 평면에 놓여 깊이 비교가 엎치락뒤치락한다
+         (z-fighting) — 한 삼각형은 앞면, 옆 삼각형은 뒷면이 찍혀 표지가
+         찢어진 것처럼 보인다. 그래서 두 면만 눈에 안 띌 만큼(연 폭의 0.2%)
+         떼어 두고, 그 사이를 잇는 옆면(sideWall)은 그리지 않는다. */
+      gl.uniform1f(uniforms.halfThickness, w * .002);
       gl.uniform1f(uniforms.sideWall, 0);
       gl.drawElements(gl.TRIANGLES,surfaceCount,gl.UNSIGNED_SHORT,0);
-      gl.uniform1f(uniforms.sideWall, 1);
-      gl.drawElements(gl.TRIANGLES,indices.length-surfaceCount,gl.UNSIGNED_SHORT,surfaceCount*2);
     };
   }
   const bendCover = !reduce && makeCoverMesh();

@@ -18,7 +18,8 @@
   --kw: min(25vh, 44vw, 270px);
   --kh: calc(var(--kw) * 1.4170);      /* 1964 : 2783 */
   --tail-h: calc(var(--kw) * 1.4114);  /* 1964 : 2772 */
-  --book-thickness: .029;
+  /* 책 두께. 0 = 부피감 없이 종이 한 장 (예전 값 .029) */
+  --book-thickness: 0;
   --d: calc(var(--kw) * var(--book-thickness));         /* 책 두께 */
 
   /* 연을 화면 가운데보다 위로 올리는 정도 (꼬리 길이 대비).
@@ -394,6 +395,10 @@ body {
 }
 
 /* 책배·위·아래는 종이가 쌓인 면 */
+/* 지금은 두께를 아예 뺐다 (--book-thickness: 0). 두께 면은 그리지 않는다.
+   되살리려면 --book-thickness 를 되돌리고 아래 display: none 을 지운다 */
+.edge { display: none; }
+
 .fore {
   background:
     repeating-linear-gradient(to right,
