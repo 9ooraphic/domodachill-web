@@ -1565,10 +1565,22 @@
   };
   kiteToggle.addEventListener('click', toggleTrain);
 
-  /* 띠 한 줄 : 바람에 날리고 결 둘레로 비틀린다 */
-  const stepRib = (r, t, wind, i, k) => {
+  /* 띠 한 줄 : 바람에 날리고 결 둘레로 비틀린다.
+     띠도 연의 천과 같은 세기로 펄럭인다 — 천이 쓰는 결의 세기(power)와
+     거센 정도(gust)를 그대로 받고, 천의 시계를 따라 바람이 셀수록 빨리
+     물결친다. 연을 잡고 끌면(mot) 공기에 밀려 끌리는 쪽으로 날린다.
+       wave  : 결의 세기(power) 1 일 때 물결치는 정도 (CFG.ribWave 에 곱한다)
+       snap  : 거센 바람에 끝자락이 파르르 떠는 정도
+       drag  : 다 받을 만큼 빨리 끌 때 띠를 뒤로 미는 힘 (무게 ≈ 4)
+       boost : 다 받을 만큼 빨리 끌 때 물결이 커지는 몫
+       clock : 천의 시계(clothClock) 1 에 물결이 가는 각 */
+  const RIBFLAP = { wave: .8, snap: .9, drag: 5.5, boost: 1.1, clock: 3.8 };
+  const stepRib = (r, t, wind, i, k, power = 1, gust = 0, mot = null) => {
     r.rope[0].x = r.cx;  r.rope[0].y = 0;
     r.rope[0].ox = r.cx; r.rope[0].oy = 0;
+    const ms = mot ? mot.s : 0;
+    r.ph = clothClock * RIBFLAP.clock + (mot ? mot.ph : 0);
+    const amp = CFG.ribWave * RIBFLAP.wave * power * (1 + RIBFLAP.boost * ms);
 
     for (let n = 1; n < RN; n++) {
       const p = r.rope[n], q = r.rope[n - 1];
@@ -1584,11 +1596,20 @@
       /* 바람이 세다고 무게까지 가벼워지면 띠가 밑동에 붙어 있지 못하고
          떠오른다. 가벼워지는 몫에 뚜껑을 씌운다. */
       let fy = 4.2 * (1 - 0.12 * Math.min(wind, 1.4));
+      /* 끌면 맞바람이 띠를 끌리는 쪽(연에 붙은 좌표)으로 민다. 밑동도
+         조금은 받아야 띠가 연 아래에서 꺾이지 않고 곧게 뒤로 눕는다. */
+      if (ms) {
+        const pull = RIBFLAP.drag * ms * (.25 + .75 * grip);
+        fx += mot.x * pull;
+        fy += mot.y * pull;
+      }
 
       let tx = p.x - q.x, ty = p.y - q.y;
       const tl = Math.hypot(tx, ty) || 1;
-      const beat = Math.sin(t * 0.0041 - n * 1.02 + i * 1.7 + k * 2.3)
-                 * CFG.ribWave * wind * grip;
+      // 큰 물결 위에, 바람이 거셀수록 끝자락으로 갈수록 잔떨림이 얹힌다
+      const beat = (Math.sin(r.ph - n * 1.02 + i * 1.7 + k * 2.3)
+                  + RIBFLAP.snap * gust * s * s * Math.sin(r.ph * 2.3 - n * 2.1 + i + k * 1.3))
+                 * amp * grip;
       fx += ( ty / tl) * beat;
       fy += (-tx / tl) * beat;
 
@@ -1671,7 +1692,7 @@
       const freedom = clamp(n / 3, 0, 1);
       const nx = 1 + (ty / tl - 1) * freedom, ny = -tx / tl * freedom;
       // 비틀리면 화면에서 납작해진다 → 천이 뒤집히는 느낌
-      const twist = 0.26 + 0.74 * Math.abs(Math.cos(t * 0.0016 - n * 0.52 + i * 1.3 + k * 2.1));
+      const twist = 0.26 + 0.74 * Math.abs(Math.cos(r.ph * .42 - n * 0.52 + i * 1.3 + k * 2.1));
       const w = halfWidth * (1 + (twist - 1) * freedom);
       const p = r.rope[n];
       // 맨 윗마디는 연 밑동 안쪽까지 물려 둔다 (연이 휘고 기울어도 틈이 안 뜬다)
@@ -2100,7 +2121,7 @@
       const fitK = mCar > 0 ? (S.scale * PERSP / (PERSP - (S.z + cameraDepth))) / mCar : 1;
       const fitShift = (hx + S.hx) * (fitK - 1) * RIB.w / kwPx;
       for (let k = 0; k < c.ribs.length; k++) {
-        stepRib(c.ribs[k], now, wind, i, k);
+        stepRib(c.ribs[k], now, wind, i, k, wavePower, waveGust, c.mot);
         drawRib(c.ribs[k], now, i, k, spread, warp, fitK, fitShift, fan);
       }
 
