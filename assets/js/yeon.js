@@ -1145,6 +1145,37 @@
     return [d, v];
   };
 
+  /* 줄에 매인 연은 한 바퀴 돌지 못한다.
+     펼쳐서 연들이 실로 이어져 있으면, 정면에서 멀어질수록 실이 당겨
+     버티므로 손끝만큼 다 돌지 않고(고무줄처럼) max 도에서 멈춘다.
+     놓으면 팽팽한 실이 정면으로 끌어당긴다 — pull 이 당기는 힘,
+     damp 가 그 출렁임을 잡는 몫이라 살짝 지나쳤다가 제자리를 찾는다.
+     접힌 책은 실에 매이지 않았으므로 예전처럼 한 바퀴 돌릴 수 있다. */
+  const TETHER = { max: 50, pull: 6, damp: 2 };
+  let tie = 0;                       // 실에 매인 정도 (접힘 0 ~ 펼침 1), 매 프레임 S.sp 로 정한다
+  const tetherLimit = () => 180 - (180 - TETHER.max) * tie;
+  // 가장 가까운 정면을 기준으로 inc 만큼 돌린다. 정면에서 멀어지는 쪽으로는 실이 버틴다
+  const tetherTurn = (angle, inc) => {
+    if (tie <= 0) return angle + inc;
+    const front = Math.round(angle / 360) * 360, lim = tetherLimit();
+    let rel = angle - front;
+    if (inc * rel > 0) {
+      const room = clamp(1 - Math.abs(rel) / lim, 0, 1);
+      inc *= room * Math.sqrt(room);
+    }
+    return front + clamp(rel + inc, -lim, lim);
+  };
+  /* 손을 놓은 연의 돌림. 바람이 정면으로 돌려놓고, 실에 매여 있으면
+     실이 더 세게 당긴다. 실이 버텨 못 나간 몫의 기세는 실이 먹는다. */
+  const spinFree = (angle, vel, dt) => {
+    const front = Math.round(angle / 360) * 360;
+    vel += (front - angle) * (CFG.faceTorque + TETHER.pull * tie) * dt;
+    vel *= Math.exp(-dt / CFG.spinDecay - TETHER.damp * tie * dt);
+    const next = tetherTurn(angle, vel * dt);
+    if (tie > 0 && vel * (angle - front) > 0 && dt > 0) vel = (next - angle) / dt;
+    return [next, vel];
+  };
+
   /* 포스터는 무거우니 첫 화면을 방해하지 않게 한가해질 때 받아 둔다 */
   const pageMode = document.getElementById('pageMode');
   const pageModeStatus = document.getElementById('pageModeStatus');
@@ -1679,9 +1710,7 @@
         c.dx = smooth(c.dx, 0, CAR.letGo, dt, 'cdx' + i);
         c.dy = smooth(c.dy, 0, CAR.letGo, dt, 'cdy' + i);
         const front = Math.round(c.spin / 360) * 360;
-        c.vSpin += (front - c.spin) * CFG.faceTorque * dt;
-        c.vSpin *= Math.exp(-dt / CFG.spinDecay);
-        c.spin += c.vSpin * dt;
+        [c.spin, c.vSpin] = spinFree(c.spin, c.vSpin, dt);
         // 다 돌아왔으면 한 바퀴 돈 몫은 버린다 (접을 때 그만큼 되감기지 않게)
         if (Math.abs(c.vSpin) < 0.05 && Math.abs(front - c.spin) < 0.05) {
           c.spin = 0;  c.vSpin = 0;
@@ -1689,7 +1718,7 @@
       }
       /* 줄을 타고 건너온 비틀림 — 이웃 연(맨 앞 연 포함)을 돌리면 같이 돈다 */
       const [spinGot, vGot] = absorbSpin(c, i, dt);
-      c.spin += spinGot;  c.vSpin += vGot;
+      c.spin = tetherTurn(c.spin, spinGot);  c.vSpin += vGot;
 
       /* 줄에 끌려 딸려 오기 — 다른 뒤 연을 끌어낸 만큼, 떨어진 칸 수에 따라
          덜 따라온다. 끌어낸 양은 화면 px 로 모아서 제 깊이의 좌표로 되돌린다 */
@@ -2874,6 +2903,7 @@
       cameraDepth = PERSP * (1 - 1 / zoom);
     }
     S.sp = clamp(S.sp + dt * (S.open ? 1 : -CAR.closeRate) / SPAN, 0, 1);
+    tie = smoothstep(.04, .35, S.sp);               // 펼쳐 연들이 실로 이어질수록 덜 돈다
 
     /* 모바일 사선 줄 : 손을 뗀 뒤에도 기세만큼 더 미끄러지다 멎는다.
        다 접히면 처음(표지가 맨 앞)으로 되돌려 둔다 */
@@ -2969,12 +2999,10 @@
           과감쇠로 맞춰 두어 왕복(흔들림)이 생기지 않는다.
           뒤 연을 돌리면 그 비틀림이 줄을 타고 건너와 맨 앞 연도 같이 돈다. */
     const [spinGot, vGot] = absorbSpin(S, -1, dt);
-    S.rotY += spinGot;  S.vRotY += vGot;
+    S.rotY = tetherTurn(S.rotY, spinGot);  S.vRotY += vGot;
     if (!S.grab) {
       const front = Math.round(S.rotY / 360) * 360;
-      S.vRotY += (front - S.rotY) * CFG.faceTorque * dt;
-      S.vRotY *= Math.exp(-dt / CFG.spinDecay);
-      S.rotY  += S.vRotY * dt;
+      [S.rotY, S.vRotY] = spinFree(S.rotY, S.vRotY, dt);
       if (Math.abs(S.vRotY) < 0.05 && Math.abs(front - S.rotY) < 0.05) {
         S.rotY = front;  S.vRotY = 0;
       }
@@ -3206,9 +3234,12 @@
       carGrab.last = nowT;
       const dx = e.clientX - carGrab.px;
       carGrab.px = e.clientX;
-      c.spin += dx * CFG.spinPerPx;
-      passSpin(carGrab.i, dx * CFG.spinPerPx, 0);     // 이웃 연과 맨 앞 연도 같이 비틀린다
-      carGrab.spin = carGrab.spin * 0.7 + dx * CFG.spinPerPx / (dtm / 1000) * 0.3;
+      // 실에 매여 있어 끝까지 돌리면 버틴다 — 실제로 돈 만큼만 이웃에 전한다
+      const before = c.spin;
+      c.spin = tetherTurn(c.spin, dx * CFG.spinPerPx);
+      const turned = c.spin - before;
+      passSpin(carGrab.i, turned, 0);                 // 이웃 연과 맨 앞 연도 같이 비틀린다
+      carGrab.spin = carGrab.spin * 0.7 + turned / (dtm / 1000) * 0.3;
       return;
     }
     if (!S.grab || e.pointerId !== S.grab.id) return;
@@ -3230,10 +3261,13 @@
     S.grab.px = e.clientX;
 
     const k = S.grab.kind === 'tail' ? CFG.tailSpin : 1;
-    S.rotY += dx * CFG.spinPerPx * k;                 // 손끝 그대로 돈다
+    // 손끝 그대로 돈다. 펼쳐져 있으면 실에 매여 끝까지는 못 돈다
+    const before = S.rotY;
+    S.rotY = tetherTurn(S.rotY, dx * CFG.spinPerPx * k);
+    const turned = S.rotY - before;
     // 펼쳐져 있으면 뒤 연들도 줄을 타고 같이 비틀린다 (접혀 있을 땐 원래 같이 돈다)
-    if (S.open) passSpin(-1, dx * CFG.spinPerPx * k, 0);
-    const w = dx * CFG.spinPerPx * k / (dtm / 1000);  // 도/초
+    if (S.open) passSpin(-1, turned, 0);
+    const w = turned / (dtm / 1000);                  // 도/초
     S.grab.spin = S.grab.spin * 0.7 + w * 0.3;        // 놓을 때 남길 기세
   };
 
