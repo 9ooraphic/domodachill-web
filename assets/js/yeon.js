@@ -811,11 +811,14 @@
      길이는 모두 연 폭 단위다.
        top·bottom : 반달살이 가운데에서 내려오는/올라오는 깊이 (연 높이 대비)
        rod        : 살 굵기의 절반
-       grip       : 천이 살에 착 붙어 꼼짝 않는 폭 (살 한가운데에서, 살 굵기보다 조금 넓게)
+       grip       : 천이 살에 착 붙어 꼼짝 않는 폭 (살 한가운데에서) — 딱 살 굵기만큼
        hold       : 살에서 이만큼만 떨어지면 천이 바람을 다 받는다.
-                    좁을수록 살이 붙은 자리만 붙들리고 나머지는 다 흔들린다
+                    살 바로 바깥부터 흔들리도록 살 굵기 남짓으로 좁게 둔다
+       back       : 천이 살 쪽(뒤)으로 젖혀질 때만 쓰는 더 넓은 폭. 살은 천 뒤에
+                    붙어 있어서, 살 바로 옆 천이 살보다 뒤로 젖혀지면 앞에서
+                    살이 천을 뚫고 비쳐 보인다. 앞으로는 hold, 뒤로는 back 에서 다 받는다
      천이 휘는 식(CLOTH)은 메시(셰이더)와 띠(pageWave)가 똑같이 쓴다. */
-  const SPAR = { top: .26, bottom: .30, rod: .0105, grip: .0126, hold: .075 };
+  const SPAR = { top: .26, bottom: .30, rod: .0105, grip: .0105, hold: .03, back: .075 };
   const smoothstep = (a, b, x) => {
     const t = clamp((x - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
@@ -852,7 +855,9 @@
     const dt = Math.abs(arcDist(px, py, 0, -.5 * aspect, ax, SPAR.top * aspect));
     const db = Math.abs(arcDist(px, py, 0, .5 * aspect, ax, SPAR.bottom * aspect));
     const free = smoothstep(SPAR.grip, SPAR.hold, dx) * smoothstep(SPAR.grip, SPAR.hold, dt) * smoothstep(SPAR.grip, SPAR.hold, db);
-    const hang = free * (.75 + CLOTH.reach * Math.min(dx, dt, db, .4));
+    const back = smoothstep(SPAR.grip, SPAR.back, dx) * smoothstep(SPAR.grip, SPAR.back, dt) * smoothstep(SPAR.grip, SPAR.back, db);
+    const reach = .75 + CLOTH.reach * Math.min(dx, dt, db, .4);
+    const hang = free * reach;
     const side = px < 0 ? -1 : 1, outer = dx * 2;
     const swell = dx * 9 + v * 1.6 - ph + side * .9;
     const chop = Math.sin(dx * 15 - v * 5 - ph * 1.8 + side * 2.3);
@@ -860,8 +865,10 @@
     const breathe = .7 + .3 * Math.sin(ph * .41 + v * 2 + side * .6);
     const flap = (.6 + .5 * outer) * (Math.sin(swell) + CLOTH.chop * (.6 + .9 * gust) * chop)
                + CLOTH.snap * gust * outer * snap;
+    // 앞으로(+) 나올 땐 살 바로 옆부터, 살 쪽 뒤로(-) 젖혀질 땐 살을 비켜서부터
+    const lean = reach * flap - CLOTH.billow * breathe;
     return {
-      depth: hang * flap - CLOTH.billow * free * breathe,
+      depth: lean * (lean > 0 ? free : back),
       rise:  hang * (.3 + .7 * outer) * (.2 * Math.sin(swell + .85) + .05 * gust * snap),
       shift: side * hang * outer * (.22 * Math.sin(swell + 1.7) - .06)
     };
@@ -936,8 +943,12 @@
   const CLOTH_GLSL = `
         vec3 clothWave(vec2 t, float ph, float gust) {
           vec3 d = abs(sparDists(t));
-          float free = sparFree(t);
-          float hang = free * (.75 + ${glNum(CLOTH.reach)} * min(min(d.x, min(d.y, d.z)), .4));
+          float grip = ${glNum(SPAR.grip)}, hold = ${glNum(SPAR.hold)};
+          float free = smoothstep(grip, hold, d.x) * smoothstep(grip, hold, d.y) * smoothstep(grip, hold, d.z);
+          float back = ${glNum(SPAR.back)};
+          back = smoothstep(grip, back, d.x) * smoothstep(grip, back, d.y) * smoothstep(grip, back, d.z);
+          float reach = .75 + ${glNum(CLOTH.reach)} * min(min(d.x, min(d.y, d.z)), .4);
+          float hang = free * reach;
           float side = t.x < .5 ? -1. : 1.;
           float outer = d.x * 2.;
           float swell = d.x*9. + t.y*1.6 - ph + side*.9;
@@ -946,7 +957,8 @@
           float breathe = .7 + .3*sin(ph*.41 + t.y*2. + side*.6);
           float flap = (.6 + .5*outer) * (sin(swell) + ${glNum(CLOTH.chop)}*(.6 + .9*gust)*chop)
                      + ${glNum(CLOTH.snap)} * gust * outer * snap;
-          return vec3(hang*flap - ${glNum(CLOTH.billow)}*free*breathe,
+          float lean = reach*flap - ${glNum(CLOTH.billow)}*breathe;
+          return vec3(lean * (lean > 0. ? free : back),
                       hang*(.3 + .7*outer)*(.2*sin(swell + .85) + .05*gust*snap),
                       side*hang*outer*(.22*sin(swell + 1.7) - .06));
         }`;
@@ -2371,7 +2383,7 @@
     if (!program) return;
     gl.useProgram(program);
     const tubes = makeSparTubes(gl, head);
-    const cols = 64, rows = 64, coords = [], indices = [];
+    const cols = 80, rows = 80, coords = [], indices = [];
     const layerSize = (rows + 1) * (cols + 1);
     for (const layer of [0, 1]) {
       for (let y = 0; y <= rows; y++) {
@@ -2587,7 +2599,7 @@
     gl.enable(gl.DEPTH_TEST);
 
     // 살이 붙든 자리와 부푼 칸이 또렷이 갈리도록 결을 촘촘히 나눈다
-    const columns = 48, rows = 66;
+    const columns = 56, rows = 78;
     const points = [], triangles = [];
     for (let y = 0; y <= rows; y++) {
       for (let x = 0; x <= columns; x++) {
