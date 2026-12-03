@@ -148,7 +148,7 @@ body {
 }
 
 /* 임시 시간바가 패널 본문을 가리지 않도록 한다. */
-.sky:has(.info-panel:not([inert])) ~ :is(.skydbg, .skydbg-open) {
+.sky:has(.info-panel:not([inert]), .work[open]) ~ :is(.skydbg, .skydbg-open) {
   visibility: hidden;
 }
 
@@ -194,7 +194,7 @@ body {
 .info-close::after {
   content: '';
   position: absolute;
-  inset: 50% 8px auto;
+  inset: 50% 12px auto;               /* 42px 상자 안에 18px 짜리 X */
   height: 1px;
   background: currentColor;
   transform: rotate(45deg);
@@ -299,8 +299,20 @@ body {
 /* 잡기·호버 판정은 JS 가 연의 화면 영역으로 직접 한다
    (3D 변환된 요소는 브라우저 히트테스트가 들쭉날쭉하다) */
 .sky { touch-action: none; }
+.sky:has(.info-panel:not([inert]), .work[open]) { touch-action: auto; }
 .sky.over { cursor: grab; }
 .sky.held { cursor: grabbing; }
+
+.kite-toggle {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  border: 0;
+  background: none;
+  pointer-events: none;
+}
+.kite-toggle:focus-visible { outline: 2px solid #fff; outline-offset: 5px; }
 
 .face {
   position: absolute;
@@ -465,13 +477,21 @@ body {
 .sky.pick { cursor: pointer; }        /* 뒤 연 위 — 눌러보라는 표시 */
 
 .work {
-  position: absolute;
+  --work-controls-space: calc(max(20px, env(safe-area-inset-bottom)) + 56px);
+  position: fixed;
   inset: 0;
-  z-index: 5;
-  display: flex;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
   align-items: center;
   justify-content: center;
   padding: 4vh clamp(20px, 5vw, 80px);
+  padding-bottom: calc(4vh + var(--work-controls-space));
   background: rgba(16, 32, 54, .52);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
@@ -479,15 +499,17 @@ body {
   transition: opacity 300ms ease;
 }
 
-.work[hidden] { display: none; }
+.work[open] { display: flex; }
+.work::backdrop { background: transparent; }
 .work.on  { opacity: 1; }
-.work.out { opacity: 0; transition: opacity 260ms ease; }   /* 내려갈 때는 빨리 걷힌다 */
+.work.out { opacity: 0; pointer-events: none; transition: opacity 260ms ease; }
 
 .work-row {
   display: flex;
   align-items: flex-end;              /* 글이 포스터 아래쪽에 맞춰 선다 */
-  gap: clamp(22px, 4.5vw, 86px);
+  gap: clamp(22px, 3.5vw, 64px);
   max-width: 1500px;
+  max-height: 100%;
   width: 100%;
   justify-content: center;
   transform: translateY(106vh);       /* 평소엔 화면 아래에 내려가 있다 */
@@ -522,13 +544,14 @@ body {
   .info-panel,
   .info-panel:not([inert]) { transition: none; }
   .work-row { transform: none; }
-  .work.on .work-row, .work.out .work-row { animation: none; }
+  .work, .work-text { transition: none; }
+  .work.on .work-row, .work.out .work-row { animation: none; transform: none; }
 }
 
 /* 눌린 포스터 : 제자리에서 커져 나온다 */
 .work-sheet {
   flex: none;
-  height: min(74vh, 820px);
+  height: min(74vh, 820px, 100dvh - var(--work-controls-space) - 8vh);
   width: auto;
   display: block;
   box-shadow: 0 24px 60px rgba(10, 25, 45, .38);
@@ -537,68 +560,78 @@ body {
   will-change: transform;
 }
 
+/* 포스터 옆 글 : 작은 이름표(#쪽번호 이름 @인스타그램) 밑에 글 내용.
+   작품 설명(body)은 싣지 않는다 */
 .work-text {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(74vh, 820px);
   color: #fff;
-  max-width: min(46ch, 38vw);
-  padding-bottom: clamp(8px, 4vh, 48px);
+  max-width: min(360px, 32vw);        /* 한 줄에 열여덟 자 남짓 */
+  padding-bottom: clamp(4px, 2vh, 24px);
   opacity: 0;
   transform: translateY(14px);
   transition: opacity 380ms ease 160ms, transform 420ms cubic-bezier(.2, .7, .3, 1) 160ms;
-  text-shadow: 0 1px 14px rgba(10, 25, 45, .5);
+  text-shadow: 0 1px 12px rgba(10, 25, 45, .5);
 }
 
 .work.on .work-text { opacity: 1; transform: none; }
 
 .work-heading {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
-  margin-bottom: .26em;
-  font-size: clamp(30px, 3.5vw, 58px);
+  gap: 2px 10px;
+  margin-bottom: .85em;
+  font-size: clamp(14px, 1.1vw, 17px);
+  line-height: 1.4;
 }
 
 .work-title {
   margin: 0;
-  font-size: inherit;
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -.01em;
+  font-size: 1.06em;
+  font-weight: 500;
+  letter-spacing: .01em;
+}
+
+.work-no {
+  margin-right: .2em;                 /* 뒤의 띄어쓰기 한 칸과 합쳐 이름과 떨어진다 */
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  opacity: .72;
 }
 
 .work-instagram {
-  font-size: clamp(14px, 1.25vw, 18px);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  font-size: .86em;
+  opacity: .75;
+  overflow-wrap: anywhere;            /* 띄어쓰기 없는 긴 아이디도 화면 밖으로 안 나가게 */
 }
 
-/* keep-all 은 한 어절을 쪼개지 않는다. 다만 띄어쓰기가 없는 긴 덩어리
-   (붙여 쓴 문장, 주소 따위)가 들어오면 끊을 자리가 없어 그대로 상자를
-   뚫고 화면 밖까지 흘러 나간다. anywhere 는 넘칠 때만 끼어들어 끊어 주므로
-   평소 줄바꿈은 그대로 두면서 삐져나가는 것만 막는다. */
+/* 글 내용. keep-all 로 어절을 쪼개지 않되, 띄어쓰기 없는 긴 덩어리는
+   넘칠 때만 끊는다(anywhere). works.js 에 적은 \n 은 줄바꿈으로 살린다 */
 .work-lead {
-  margin: 0 0 1.1em;
-  font-size: clamp(15px, 1.55vw, 25px);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.work-body {
   margin: 0;
-  font-size: clamp(12.5px, 1.1vw, 17px);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: clamp(15px, 1.3vw, 20px);
   line-height: 1.65;
-  color: rgba(255, 255, 255, .92);
+  white-space: pre-line;
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+.work-lead[hidden] { display: none; }
 
 /* 닫기 */
 .work-x {
   position: absolute;
-  top: clamp(16px, 4vh, 46px);
-  right: clamp(16px, 3.5vw, 56px);
-  width: 42px;
-  height: 42px;
+  top: max(env(safe-area-inset-top), clamp(14px, 4vh, 46px));
+  right: max(env(safe-area-inset-right), clamp(12px, 3.5vw, 56px));
+  z-index: 2;
+  width: 44px;                        /* 누르는 자리는 그대로 넉넉히, 그림만 작게 */
+  height: 44px;
   padding: 0;
   border: 0;
   background: none;
@@ -620,9 +653,9 @@ body {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 26px;
-  height: 2px;
-  margin: -1px 0 0 -13px;
+  width: 19px;
+  height: 1.5px;
+  margin: -.75px 0 0 -9.5px;
   background: #fff;
 }
 
@@ -655,15 +688,15 @@ body {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 20px;
-  height: 20px;
-  margin: -10px 0 0 -10px;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
   border: solid #fff;
-  border-width: 0 0 2px 2px;
+  border-width: 0 0 1.5px 1.5px;
   filter: drop-shadow(0 1px 6px rgba(10, 25, 45, .45));
 }
-.work-prev::before { transform: translateX(3px)  rotate(45deg); }
-.work-next::before { transform: translateX(-3px) rotate(-135deg); }
+.work-prev::before { transform: translateX(2px)  rotate(45deg); }
+.work-next::before { transform: translateX(-2px) rotate(-135deg); }
 
 .work-nav:hover { opacity: 1; }
 .work-prev:hover { transform: translateX(-3px); }
@@ -671,23 +704,28 @@ body {
 .work-nav:focus-visible { outline: 2px solid #fff; outline-offset: -6px; border-radius: 6px; }
 
 @media (max-width: 860px) {
-  /* 좁은 화면에서는 글이 포스터 위에 겹쳐 앉으므로 배경을 더 눌러 준다 */
-  .work { background: rgba(14, 28, 48, .86); padding: 3vh 18px; }
+  /* 좁은 화면에서는 글이 포스터 밑에 붙고 화면을 거의 다 쓰므로 배경을 더 눌러 준다 */
+  .work {
+    background: rgba(14, 28, 48, .86);
+    padding: 3vh 18px calc(3vh + var(--work-controls-space));
+  }
   .work-row {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: clamp(14px, 3vh, 30px);
+    gap: clamp(14px, 2.4vh, 24px);
   }
-  .work-sheet { height: min(46vh, 520px); }
+  /* 글 내용 서너 줄이 들어갈 자리를 남긴다. 폭은 양옆 화살표(54px씩)를
+     남기고 들어와야 하므로, 그 폭에 맞는 높이(× 1.41)를 넘지 않는다 */
+  .work-sheet { height: min(54vh, 520px, (100vw - 108px) * 1.41, max(80px, 100dvh - var(--work-controls-space) - 115px)); }
   /* 포스터 옆 여백이 좁으므로 화살표를 바짝 붙이고 조금 줄인다 */
   .work-nav { width: 44px; }
   .work-prev { left:  max(2px, env(safe-area-inset-left)); }
   .work-next { right: max(2px, env(safe-area-inset-right)); }
-  .work-nav::before { width: 16px; height: 16px; margin: -8px 0 0 -8px; }
-  .work-text  { max-width: 100%; padding-bottom: 0; text-align: center; }
-  .work-heading { justify-content: center; }
-  .work-lead  { margin-bottom: .75em; }
+  .work-nav::before { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
+  .work-text { flex: 0 1 auto; max-width: min(100%, 330px); padding-bottom: 0; text-align: center; }
+  .work-heading { justify-content: center; margin-bottom: .55em; font-size: 14px; }
+  .work-lead { font-size: 14.5px; line-height: 1.6; }
 }
 
 /* 꼬리 : 연 바로 아래에 같은 평면으로 붙는다 */
@@ -744,6 +782,7 @@ body {
 .info-panel.has-cloth { overflow: visible; background: transparent; }
 .has-cloth > .info-content { opacity: 0; }
 .cloth-surface {
+  display: none;
   --cloth-padding: 48px;
   position: absolute;
   top: calc(-1 * var(--cloth-padding));
@@ -752,6 +791,7 @@ body {
   height: calc(100% + 2 * var(--cloth-padding));
   pointer-events: none;
 }
+.has-cloth > .cloth-surface { display: block; }
 
 .page-mode {
   position: absolute;
@@ -759,8 +799,8 @@ body {
   left: 50%;
   transform: translateX(-50%);
   z-index: 3;
-  width: 70px;
-  height: 44px;
+  width: 54px;
+  height: 44px;                       /* 누르는 높이는 그대로, 그림(28px)만 작게 */
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -769,7 +809,23 @@ body {
   touch-action: manipulation;
 }
 .page-mode[hidden],
-.sky:has(.info-panel:not([inert]), .work:not([hidden])) .page-mode { display: none; }
+.page-mode[hidden] + .page-mode-status,
+.sky:has(.info-panel:not([inert]), .work[open]) > :is(.page-mode, .page-mode-status) { display: none; }
+.page-mode-status {
+  position: absolute;
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 48px);
+  left: 50%;
+  z-index: 3;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+  text-shadow: 0 1px 5px #182236;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
 .page-mode::before, .page-mode::after {
   content: '';
   position: absolute;
@@ -778,19 +834,19 @@ body {
   pointer-events: none;
 }
 .page-mode::before {
-  inset: 4px 0;
+  inset: 8px 0;
   border: 1.5px solid white;
   background: rgb(20 25 40 / .18);
   transition: background 200ms;
 }
 .page-mode::after {
-  top: 9px;
-  left: 5px;
-  width: 26px;
-  height: 26px;
+  top: 12px;
+  left: 4px;
+  width: 20px;
+  height: 20px;
   border: 1.5px solid white;
   background: white;
-  transform: translateX(34px);
+  transform: translateX(26px);
   transition: transform 220ms ease-out, background 200ms, border-color 200ms;
 }
 .page-mode[aria-checked="true"]::before { background: white; }
@@ -844,8 +900,8 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
     z-index: 5;
     display: grid;
     place-items: center;
-    width: 50px;
-    height: 48px;
+    width: 44px;                      /* 누르는 자리는 44px 로 넉넉히, 그림만 작게 */
+    height: 44px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -854,7 +910,7 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
   }
   .menu-toggle span {
     position: relative;
-    width: 35px;
+    width: 25px;
     height: 1px;
     background: currentColor;
   }
@@ -865,8 +921,8 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
     inset: 0;
     background: currentColor;
   }
-  .menu-toggle span::before { transform: translateY(-9px); }
-  .menu-toggle span::after { transform: translateY(9px); }
+  .menu-toggle span::before { transform: translateY(-7px); }
+  .menu-toggle span::after { transform: translateY(7px); }
   .menu-toggle[aria-expanded="true"] span { background: transparent; }
   .menu-toggle[aria-expanded="true"] span::before { transform: rotate(45deg); }
   .menu-toggle[aria-expanded="true"] span::after { transform: rotate(-45deg); }
@@ -927,8 +983,8 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
     --panel-overscan: 0px;
     inset: 0;
     z-index: 5;
-    width: min(382px, calc(100% - 36px));
-    max-height: calc(100% - 104px);
+    width: min(348px, calc(100% - 54px));
+    max-height: calc(100% - 112px);
     margin: auto;
     transform: none;
     transition: none;
@@ -942,6 +998,11 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
   }
   .info-panel.flag-exiting {
     visibility: visible;
+  }
+  .info-content { padding: 34px 18px 24px; }
+  .info-image {
+    width: min(100%, 264px);
+    margin-bottom: clamp(16px, 3vh, 24px);
   }
   /* 끌려 늘어난 몸통이 잘리지 않을 만큼 여유를 둔다 */
   .cloth-surface { --cloth-padding: 140px; }

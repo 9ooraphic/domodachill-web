@@ -22,8 +22,8 @@
   const hhmm  = m => pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60);
   const dayAt = m => {
     const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return new Date(d.getTime() + m * 60000);
+    d.setHours(0, m, 0, 0);
+    return d;
   };
   const nowMin = () => {
     const d = new Date();
@@ -273,7 +273,7 @@
     const step = t => {
       m = (m + (t - last) / 1000 * speed) % 1440;
       last = t;
-      draw(Math.round(m), false);
+      draw(Math.floor(m), false);
       play = requestAnimationFrame(step);
     };
     play = requestAnimationFrame(step);
@@ -290,14 +290,20 @@
 
   /* 여닫기 — 바 오른쪽 위의 ✕, 닫혀 있을 때 나오는 '시간바' 단추, H 키 */
   function shut(hide) {
+    const hadFocus = (hide ? box : pill).contains(document.activeElement);
     box.classList.toggle('off', hide);
     pill.classList.toggle('on', hide);
+    box.inert = hide;
+    pill.inert = !hide;
+    if (hadFocus) (hide ? pill : bNow).focus({ preventScroll: true });
   }
+  shut(false);
   box.querySelector('[data-hide]').addEventListener('click', () => shut(true));
   pill.addEventListener('click', () => shut(false));
 
   window.addEventListener('keydown', e => {
-    if (e.key !== 'h' && e.key !== 'H') return;
+    if ((e.key !== 'h' && e.key !== 'H') || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.querySelector('.work[open]')) return;
     if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
     shut(!box.classList.contains('off'));
   });
@@ -336,8 +342,7 @@
       window.WEATHER.fake(w.code || 0, Math.round((w.cloud || 0) * 100), +b.dataset.wd);
     });
 
-    window.addEventListener('sky:weather', e => {
-      const w = e.detail;
+    const showWeather = w => {
       wxGot.textContent = w
         ? '받은 값 : ' + w.label + ' · ' + w.from
         : '받아오지 못함 — 시간만으로 칠한 하늘 그대로';
@@ -353,7 +358,9 @@
       }
       paintStrip();                                // 띠도 날씨를 반영해 다시 칠한다
       draw(+range.value, live);
-    });
+    };
+    window.addEventListener('sky:weather', e => showWeather(e.detail));
+    if (window.WEATHER.now()) showWeather(window.WEATHER.now());
   }
 
   /* 실제 시각을 따라가는 동안에는 바늘도 같이 움직인다 */

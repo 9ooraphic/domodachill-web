@@ -17,6 +17,7 @@
   const sky     = document.getElementById('sky');
   const stage   = document.getElementById('stage');
   const kite    = document.getElementById('kite');
+  const kiteToggle = document.getElementById('kiteToggle');
   // 안내 문구는 빼 두었다. 다시 넣어도 그대로 돌아가도록 없으면 흉내만 낸다
   const hint    = document.getElementById('hint') ||
                   { classList: { add() {}, remove() {} }, textContent: '' };
@@ -42,14 +43,14 @@
   mobileMenu.addEventListener('change', () => setMobileMenu(false));
   menuToggle.addEventListener('click', () => {
     const open = menuToggle.getAttribute('aria-expanded') !== 'true';
-    if (!open && menu.querySelector('[aria-expanded="true"]')) {
-      closeMenuPanel();
-      return;
+    if (open) setMobileMenu(true);
+    else {
+      closeMobileMenu();
+      selectMenu(null);
     }
-    setMobileMenu(open);
   });
-  const panelToggles = menu.querySelectorAll('[aria-controls]');
-  const otherMenuButtons = menu.querySelectorAll('[aria-pressed]');
+  const panelToggles = menu.querySelectorAll('[aria-expanded][aria-controls]');
+  const galleryToggle = document.getElementById('galleryToggle');
   const infoPanels = sky.querySelectorAll('.info-panel');
   const flagFlights = new Map();
   // transform 을 읽어 올 때 'none' 을 DOMMatrix 에 넣으면 터진다
@@ -90,13 +91,20 @@
     // 이어 붙일 자리는 반드시 취소 '전에' 읽어 둔다 (취소하면 원위치로 돌아간다)
     const style = getComputedStyle(panel);
     const resumeFrom = previous && style.transform !== 'none' ? style.transform : null;
-    const resumeClip = previous ? style.clipPath : null;
-    const wasOpening = Boolean(previous?.opening);
+    const resumeClip = previous && style.clipPath !== 'none' ? style.clipPath : null;
     previous?.cancel();
     panel.classList.toggle('flag-exiting', !opening);
 
     let frames, duration, easing = 'linear';
-    if (opening) {
+    if (opening && resumeClip) {
+      // 닫는 중 다시 열면 현재 위치와 펼쳐진 모양에서 이어 간다.
+      frames = [
+        { transform: resumeFrom || 'none', clipPath: resumeClip },
+        { transform: 'none', clipPath: full }
+      ];
+      duration = 460;
+      easing = 'cubic-bezier(.21,.63,.35,1)';
+    } else if (opening) {
       /* 들어올 때 : 위쪽 가장자리는 손에 붙들린 채, 말아 쥐고 있던 아랫단을
          놓아 버린다. 그래서 처음엔 느리고 떨어질수록 빨라진다 (중력).
          끝에서 브레이크를 밟지 않는다 — 멎는 건 천이 팽팽해져서다.
@@ -107,20 +115,14 @@
         /* 두 구간이지만 이어 보면 하나의 포물선(자유낙하)이다. 중간 키프레임은
            그 포물선이 그 시각에 가 있을 자리에 두고, 가감속도 거기 맞춰 잇는다.
            (이어진 자리에서 속도가 꺾이면 '툭' 걸리는 게 바로 보인다) */
-        { clipPath: wasOpening && resumeClip ? resumeClip : band(0, 0),
-          easing: 'cubic-bezier(.17,.02,.5,.04)' },
+        { clipPath: band(0, 0), easing: 'cubic-bezier(.17,.02,.5,.04)' },
         { offset: .34, clipPath: band(0, height * .3, 26),
           easing: 'cubic-bezier(.4,.28,.65,.55)' },
         // 다 내려온 자리에서 천이 팽팽해지며 멎는다 (멎는 충격은 sag 스프링이 받는다)
         { offset: .62, clipPath: band(0, height + 92, 9), easing: 'cubic-bezier(.3,.6,.4,1)' },
         { clipPath: full }
       ];
-      // 나가던 중에 되돌아온 경우, 날아가 있던 자리에서 제자리로 돌아오며 펼친다
-      if (resumeFrom) {
-        frames[0].transform = resumeFrom;
-        frames[frames.length - 1].transform = 'none';
-      }
-      duration = wasOpening ? 460 : 1060;
+      duration = 1060;
     } else {
       /* 나갈 때 : 패널의 transform 은 천 전체가 아니라 '집게(오른쪽 위 X)' 의 궤적이다.
          (transform-origin 이 그 자리에 있다. 몸통이 뒤로 늘어나며 따라오는 건
@@ -137,7 +139,7 @@
       ];
       // 펼쳐지던 중에 접으면, 펼쳐진 만큼에서 시작해 전체 모습으로 되돌린 뒤 날린다
       frames = path.map(frame => ({ ...frame, clipPath: full }));
-      if (wasOpening && resumeClip) frames[0].clipPath = resumeClip;
+      if (resumeClip) frames[0].clipPath = resumeClip;
       duration = resumeFrom ? 760 : 1020;
       /* 처음부터 바로 움직이고(멈칫하지 않는다), 가운데에서 가장 빠르다.
          끝의 완만한 구간은 이미 화면 밖이라 보이지 않는다 — 대신 그만큼
@@ -145,7 +147,6 @@
       easing = 'cubic-bezier(.33,.12,.5,.82)';
     }
     const animation = panel.animate(frames, { duration, easing, fill: 'both' });
-    animation.opening = opening;
     flagFlights.set(panel, animation);
     animation.onfinish = () => {
       if (flagFlights.get(panel) !== animation) return;
@@ -155,11 +156,13 @@
     };
   }
 
-  flagMotion.addEventListener('change', () => {
+  const stopFlagFlights = () => {
     for (const animation of flagFlights.values()) animation.cancel();
     flagFlights.clear();
     infoPanels.forEach(panel => panel.classList.remove('flag-exiting'));
-  });
+  };
+  flagMotion.addEventListener('change', stopFlagFlights);
+  mobileMenu.addEventListener('change', stopFlagFlights);
 
   const selectMenu = button => {
     panelToggles.forEach(toggle => {
@@ -167,11 +170,10 @@
       toggle.setAttribute('aria-expanded', String(expanded));
       const panel = document.getElementById(toggle.getAttribute('aria-controls'));
       if (panel.inert === expanded) {
-        if (flagMotion.matches) flyFlag(panel, expanded);
+        if (flagMotion.matches && panel.animate) flyFlag(panel, expanded);
         panel.inert = !expanded;
       }
     });
-    otherMenuButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
     if (mobileMenu.matches) {
       setMobileMenu(menuToggle.getAttribute('aria-expanded') === 'true');
     }
@@ -191,11 +193,17 @@
       if (mobileMenu.matches) closeMobileMenu();
       return;
     }
-    selectMenu(button.getAttribute('aria-expanded') === 'true' ? null : button);
-    if (!mobileMenu.matches) return;
+    if (button === galleryToggle) {
+      selectMenu(null);
+      if (mobileMenu.matches) closeMobileMenu();
+      loadPosters();
+      openWork(0, mobileMenu.matches ? menuToggle : galleryToggle);
+      return;
+    }
+    const opening = button.getAttribute('aria-expanded') !== 'true';
+    selectMenu(opening ? button : null);
     const panelId = button.getAttribute('aria-controls');
-    if (panelId) document.getElementById(panelId).querySelector('.info-close').focus({ preventScroll: true });
-    else closeMobileMenu();
+    if (opening) document.getElementById(panelId).querySelector('.info-close').focus({ preventScroll: true });
   });
   sky.querySelectorAll('.info-close').forEach(button => {
     button.addEventListener('click', closeMenuPanel);
@@ -351,6 +359,8 @@
     hx: 0, hy: 0, hrx: 0, hry: 0, // 커서를 따라 만져지는 양
     fYaw: 0, fRoll: 0, bflip: false, // 종이가 팔랑이는 양
     cx: 0, cy: 0,                // 펼친 만큼 맨 앞 연이 비켜 주는 양
+    gx: 0, gy: 0,                // 뒤 연을 끌면 줄에 끌려 딸려 오는 양
+    spinIn: 0, vIn: 0,           // 줄을 타고 건너오는 비틀림 (아직 덜 도착한 몫)
     scale: 1, hover: false,
     grab: null
   };
@@ -761,7 +771,17 @@
     stepX:  0.58,   // 한 칸 간격 (연 폭 대비)
     stepY: -0.47,
     zHead:  0.95,   // 맨 앞 연 뒤로 물러나는 깊이 (연 폭 대비)
-    zStep:  0.13    // 그 뒤로 한 장씩 더 물러나는 깊이
+    zStep:  0.13,   // 그 뒤로 한 장씩 더 물러나는 깊이
+
+    /* 접혀 있을 때 뒤 연들이 표지 뒤에서 부채처럼 비어져 나오는 각도 (도).
+       뒤 칸은 원근 때문에 표지보다 1~2 할 작아서, 이만큼은 기울어야
+       모서리가 표지 옆으로 드러난다. 같은 쪽에서 한 장 뒤로 갈 때마다
+       fanStep 씩 더 벌어져야 바로 앞 장보다 바깥으로 나온다. */
+    fanBase: 4.2,
+    fanStep: 1.6,
+    fanSway: 3.2,   // 바람결에 부채가 이쪽저쪽으로 일렁이는 폭 (도)
+
+    letGo:  1.3     // 뒤 연을 끌었다 놓으면 제 자리로 돌아가는 시간 (초)
   };
 
 
@@ -780,10 +800,17 @@
     img.dataset.src = src;
     el.appendChild(img);
 
+    /* dx·dy : 손으로 끌어낸 양,  spin·vSpin : 손으로 돌린 각도와 그 기세,
+       lx·ly·lrx·lry : 커서가 닿은 쪽으로 눌리듯 기우는 양 (맨 앞 연과 같은 손맛),
+       mag : 화면에 찍히는 배율 (끈 거리를 제 깊이의 좌표로 되돌릴 때 쓴다) */
+    // gx·gy : 이웃 연이 끌려서 같이 딸려 온 양,  spinIn·vIn : 줄을 타고 건너오는 비틀림
+    const hand = { dx: 0, dy: 0, spin: 0, vSpin: 0, lx: 0, ly: 0, lrx: 0, lry: 0, mag: 1,
+                   gx: 0, gy: 0, spinIn: 0, vIn: 0 };
+
     if (bare) {
       train.appendChild(el);
       return { el, img, ribs: [], bare: true, x: 0, y: 0, z: 0, rotZ: 0,
-               hov: 1, fx: 0, fy: 0, seed: i * 7.31 };
+               hov: 1, fx: 0, fy: 0, seed: i * 7.31, ...hand };
     }
 
     let fill = RIBCOL[i];
@@ -822,17 +849,118 @@
     });
     train.appendChild(el);
     return { el, img, ribs, bare: false, x: 0, y: 0, z: 0, rotZ: 0, hov: 1,
-             fx: 0, fy: 0, seed: i * 7.31 };
+             fx: 0, fy: 0, seed: i * 7.31, ...hand };
   });
+
+  /* 접혀 있을 때 뒤 연들이 표지 뒤에서 살짝씩 비어져 나와 흔들린다.
+     움직임을 줄이도록 설정한 기기에서는 바람도 없으니 예전처럼 감춰 둔다. */
+  const PEEK = !reduce;
+  let peekIn = 0;              // 포스터가 다 받아진 뒤 0 → 1 로 천천히 나온다
+  let carGrab = null;          // 손에 잡힌 뒤 연 (맨 앞 연의 S.grab 에 해당)
+  let pickRect = null;         // 커서가 올라간 뒤 연의 화면 영역 (기울 쪽을 정한다)
+
+  /* 한 줄로 이어진 연 ---------------------------------------------
+     연들은 한 줄에 꿰여 있다. 어느 연을 만지든 줄을 타고 맨 앞 연과
+     나머지 연이 다 같이 움직인다 — 끌면 딸려 오고, 돌리면 같이 비틀리고,
+     누르면 같이 기운다.
+     번호는 맨 앞 연이 -1, 뒤 연이 0 ~ 7. 손이 닿은 연에서 한 칸 멀어질
+     때마다 아래 비율만큼 덜 따라오고, delay 만큼 늦게 닿는다.
+     (맨 앞 연을 끌 때 뒤 연들이 통째로 따라오는 건 원래 줄연이 하던
+      일이라 여기서 따로 하지 않는다) */
+  const LINK = {
+    ahead:  .74,   // 앞쪽(맨 앞 연 쪽)이 끌려오는 몫. 맨 앞 연은 줄에 매여 있어 덜 온다
+    behind: .88,   // 뒤쪽 꼬리가 딸려 오는 몫. 끝이 풀려 있어 거의 다 따라온다
+    spin:   .68,   // 돌리면 이웃이 같이 비틀리는 몫
+    lean:   .62,   // 누르면 이웃이 같이 기우는 몫
+    delay:  .055   // 한 칸 건널 때마다 늦게 닿는 시간 (초)
+  };
+  const linkPos = (j, s) => j === s ? 1
+    : j < s ? Math.pow(LINK.ahead, s - j) : Math.pow(LINK.behind, j - s);
+  const linkLag = (j, s) => .06 + LINK.delay * Math.abs(j - s);
+  let linkSrc = -1;                                       // 마지막으로 손이 닿은 연
+  const lean = { src: null, x: 0, y: 0, rx: 0, ry: 0 };   // 손이 닿은 연이 기우는 양
+
+  /* 돌린 각도(delta)와 놓을 때의 기세(vel)를 줄을 타고 이웃에 나눠 준다.
+     바로 더하지 않고 받을 몫(spinIn·vIn)에 쌓아 두었다가 매 프레임
+     조금씩 꺼내 쓰므로, 먼 연일수록 늦게 따라 돈다 (absorbSpin). */
+  const passSpin = (src, delta, vel) => {
+    const give = (o, j) => {
+      const w = Math.pow(LINK.spin, Math.abs(j - src));
+      o.spinIn += delta * w;
+      o.vIn += vel * w;
+    };
+    if (src !== -1) give(S, -1);
+    cars.forEach((c, j) => { if (j !== src) give(c, j); });
+  };
+  const absorbSpin = (o, j, dt) => {
+    const k = 1 - Math.exp(-dt / linkLag(j, linkSrc));
+    const d = o.spinIn * k, v = o.vIn * k;
+    o.spinIn -= d;  o.vIn -= v;
+    return [d, v];
+  };
 
   /* 포스터는 무거우니 첫 화면을 방해하지 않게 한가해질 때 받아 둔다 */
   const pageMode = document.getElementById('pageMode');
-  pageMode.addEventListener('click', () => {
-    const textMode = pageMode.getAttribute('aria-checked') !== 'true';
-    pageMode.setAttribute('aria-checked', String(textMode));
-    cars.forEach(({ img, bare }, index) => {
-      if (!bare) img.src = textMode ? `yeon/booktext${index + 1}.svg` : POSTERS[index];
-    });
+  const pageModeStatus = document.getElementById('pageModeStatus');
+  const artwork = cars.filter(car => !car.bare);
+  const posterImages = artwork.map(car => car.img);
+  const textImages = [];
+  const imageLoadError = '이미지를 불러오지 못했습니다. 다시 눌러 주세요.';
+  let textMode = false, requestedTextMode = false, modeChange = 0;
+
+  const pageImageSrc = (index, showText) => showText ? `yeon/booktext${index + 1}.svg` : POSTERS[index];
+
+  const loadPageImage = async (index, showText) => {
+    const images = showText ? textImages : posterImages;
+    let img = images[index];
+    if (!img) {
+      const current = artwork[index].img;
+      img = new Image();
+      img.className = current.className;
+      img.style.cssText = current.style.cssText;
+      img.alt = current.alt;
+      img.draggable = false;
+      img.src = pageImageSrc(index, showText);
+      images[index] = img;
+    }
+    try {
+      await img.decode();
+      return img;
+    } catch (error) {
+      if (images[index] === img) images[index] = null;
+      throw error;
+    }
+  };
+
+  pageMode.addEventListener('click', async () => {
+    const change = ++modeChange;
+    const next = requestedTextMode = !requestedTextMode;
+    pageMode.setAttribute('aria-checked', String(next));
+    pageModeStatus.textContent = '';
+    if (next === textMode) {
+      pageMode.removeAttribute('aria-busy');
+      return;
+    }
+
+    pageMode.setAttribute('aria-busy', 'true');
+    try {
+      const images = await Promise.all(artwork.map((_, index) => loadPageImage(index, next)));
+      if (change !== modeChange) return;
+      // 같은 프레임에 전부 교체한다. 파일을 받는 동안에는 이전 버전이 보인다.
+      artwork.forEach((car, index) => {
+        car.img.replaceWith(images[index]);
+        car.img = images[index];
+        if (car.sheet) car.sheet.img = car.img;
+      });
+      textMode = next;
+    } catch {
+      if (change !== modeChange) return;
+      requestedTextMode = textMode;
+      pageMode.setAttribute('aria-checked', String(textMode));
+      pageModeStatus.textContent = imageLoadError;
+    } finally {
+      if (change === modeChange) pageMode.removeAttribute('aria-busy');
+    }
   });
 
   let posted = false;
@@ -840,6 +968,8 @@
     if (posted) return;
     posted = true;
     for (const c of cars) c.img.src = c.img.dataset.src;
+    // 접혀 있어도 뒤 연이 비어져 나오므로 포스터를 늘 그려 둔다
+    if (PEEK) train.classList.add('live');
   };
   if ('requestIdleCallback' in window) requestIdleCallback(loadPosters, { timeout: 4000 });
   else setTimeout(loadPosters, 2500);
@@ -893,19 +1023,22 @@
 
   const toggleTrain = () => {
     S.open = !S.open;
+    kiteToggle.setAttribute('aria-label', S.open ? '책 덮기' : '책 펼치기');
     if (!S.open) targetZoom = 1;
     pageMode.hidden = !S.open;
+    if (!S.open) pageModeStatus.textContent = '';
     if (S.open) {
       if (menu.querySelector('[aria-expanded="true"]')) selectMenu(null);
       loadPosters();
       train.classList.add('live');                  // 이때만 포스터를 레이어로
-      aimCenter();                                  // 펴지기 전에 가운데를 잡아 둔다
+      if (S.sp === 0) aimCenter();                    // 방향만 되돌릴 때는 현재 보정을 이어 간다
     }
     hint.textContent = S.open ? '앞 연을 잡고 움직여보세요' : '눌러서 펼쳐보세요';
     hint.classList.remove('gone');
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => hint.classList.add('gone'), 4500);
   };
+  kiteToggle.addEventListener('click', toggleTrain);
 
   /* 띠 한 줄 : 바람에 날리고 결 둘레로 비틀린다 */
   const stepRib = (r, t, wind, i, k) => {
@@ -952,7 +1085,7 @@
     }
   };
 
-  const drawRib = (r, t, i, k, spread, warp, fitK, fitShift) => {
+  const drawRib = (r, t, i, k, spread, warp, fitK, fitShift, fan = 0) => {
     /* 포개져 있을 때도 띠는 표지의 양 끝에 매달려 있어야 한다.
 
        칸은 접혀 있는 동안에도 표지보다 한참 뒤(NEAR)에 서 있다. 눌렀을 때
@@ -987,6 +1120,10 @@
       r.svg.style.transform = '';
     }
     if (r.svg.style.transformOrigin) r.svg.style.transformOrigin = '';
+    /* 접혀 있을 때 칸이 부채처럼 기운 만큼 띠는 거꾸로 돌려 세운다.
+       띠는 매달린 천이라 칸을 따라 같이 기울면 막대처럼 뻣뻣해 보인다.
+       조금(1.5 할)만 남겨 바람결에 칸과 함께 흔들리는 맛은 둔다. */
+    tilt -= fan * .85;
     /* 천이 기운 만큼 띠도 기운다. 축은 '매달린 그 점' 이다.
        다만 천 속으로 물려 둔 윗마디(y < 0)까지 같이 돌리면 안 된다 —
        24 만큼 올라가 있어서, 10도만 기울어도 모서리가 천 옆구리 밖으로
@@ -1050,6 +1187,11 @@
        안팎이라 눈에 띄지 않고, 한 번 구한 값은 그대로 남으므로 다음에
        펼칠 때는 처음부터 맞은 자리로 날아간다. */
     if (S.sp < 1) { steadyAt = 0; return; }
+    /* 뒤 연을 손으로 끌어내 있거나 만지는 중이면 재지 않는다. 그 연이
+       나가 있는 만큼을 '줄이 치우쳤다' 로 읽고 줄 전체를 되밀어 버린다. */
+    if (carGrab || S.pick >= 0 || S.hover ||
+        cars.some(c => Math.abs(c.dx) + Math.abs(c.dy) + Math.abs(c.gx) + Math.abs(c.gy) > 0.5
+                       || c.spin)) return;
     if (!steadyAt) { steadyAt = now; return; }
     if (now - steadyAt < 500 || now - midAt < 450) return;
     midAt = now;
@@ -1138,7 +1280,7 @@
           가장 늦은 칸이 따라올 만큼만 더 그려 주고 끈다.)
          바로 꺼 버리면 날아 들어오던 포스터가 공중에서 뚝 사라진다. */
       shutT += dt;
-      if (shutT > CAR.settle && train.classList.contains('live')) {
+      if (!PEEK && shutT > CAR.settle && train.classList.contains('live')) {
         train.classList.remove('live');             // 접혀 있으면 레이어도 놓아준다
       }
     } else {
@@ -1259,6 +1401,56 @@
       // 커서가 올라간 연만 살짝 커진다
       c.hov = smooth(c.hov, S.pick === i ? CAR.pickScale : 1, 0.17, dt, 'ch' + i);
 
+      /* 손으로 만지기 — 맨 앞 연과 같은 손맛이다.
+         커서(손가락)가 닿으면 그 자리가 눌리듯 기울고, 잡고 끌면 손을 따라오고,
+         옆으로 끌면 돈다. 놓으면 줄의 제 자리로 돌아가고, 바람이 정면으로
+         천천히 돌려놓는다 (과감쇠라 왕복하지 않는다). */
+      const held = carGrab !== null && carGrab.i === i;
+      if (held) {
+        c.dx = smooth(c.dx, carGrab.tx, CFG.holdTime, dt, 'cdx' + i);
+        c.dy = smooth(c.dy, carGrab.ty, CFG.holdTime, dt, 'cdy' + i);
+      } else {
+        c.dx = smooth(c.dx, 0, CAR.letGo, dt, 'cdx' + i);
+        c.dy = smooth(c.dy, 0, CAR.letGo, dt, 'cdy' + i);
+        const front = Math.round(c.spin / 360) * 360;
+        c.vSpin += (front - c.spin) * CFG.faceTorque * dt;
+        c.vSpin *= Math.exp(-dt / CFG.spinDecay);
+        c.spin += c.vSpin * dt;
+        // 다 돌아왔으면 한 바퀴 돈 몫은 버린다 (접을 때 그만큼 되감기지 않게)
+        if (Math.abs(c.vSpin) < 0.05 && Math.abs(front - c.spin) < 0.05) {
+          c.spin = 0;  c.vSpin = 0;
+        }
+      }
+      /* 줄을 타고 건너온 비틀림 — 이웃 연(맨 앞 연 포함)을 돌리면 같이 돈다 */
+      const [spinGot, vGot] = absorbSpin(c, i, dt);
+      c.spin += spinGot;  c.vSpin += vGot;
+
+      /* 줄에 끌려 딸려 오기 — 다른 뒤 연을 끌어낸 만큼, 떨어진 칸 수에 따라
+         덜 따라온다. 끌어낸 양은 화면 px 로 모아서 제 깊이의 좌표로 되돌린다 */
+      let tugX = 0, tugY = 0;
+      for (let k = 0; k < cars.length; k++) {
+        if (k === i) continue;
+        const w = linkPos(i, k);
+        tugX += w * cars[k].dx * cars[k].mag;
+        tugY += w * cars[k].dy * cars[k].mag;
+      }
+      const tugLag = linkLag(i, linkSrc);
+      c.gx = smooth(c.gx, tugX / (c.mag || 1), tugLag, dt, 'cgx' + i);
+      c.gy = smooth(c.gy, tugY / (c.mag || 1), tugLag, dt, 'cgy' + i);
+
+      /* 누르면 기운다. 손이 닿은 연이 다 기울고, 이웃은 칸 수만큼 덜 기운다 */
+      let tlx = 0, tly = 0, ttx = 0, tty = 0, leanLag = CFG.touchEase;
+      if (lean.src !== null) {
+        const far = Math.abs(i - lean.src);
+        const w = Math.pow(LINK.lean, far);
+        tlx = lean.x * w;  tly = lean.y * w;  ttx = lean.rx * w;  tty = lean.ry * w;
+        leanLag += LINK.delay * far;
+      }
+      c.lx  = smooth(c.lx,  tlx, leanLag, dt, 'clx'  + i);
+      c.ly  = smooth(c.ly,  tly, leanLag, dt, 'cly'  + i);
+      c.lrx = smooth(c.lrx, ttx, leanLag, dt, 'clrx' + i);
+      c.lry = smooth(c.lry, tty, leanLag, dt, 'clry' + i);
+
       // 포스터도 얕게 팔랑인다. 각도는 tiltCap 으로 묶여 있어
       // 아무리 떨어도 앞뒤 연을 뚫고 들어가지 않는다.
       /* 돌리는 각도도 같은 돌풍이 민다. 합친 값을 ±1 로 묶어 두므로
@@ -1297,11 +1489,34 @@
       const scale = blend(1 + (S.scale - 1) * NEAR, c.hov);
       const depth = blend(S.z * NEAR + c.z * (1 - NEAR), c.z) + rebound + cameraDepth;
       const panY = displayedPan * (1 - depth / PERSP);
+      c.mag = PERSP / (PERSP - depth);
+
+      /* 접혀 있을 때 : 뒤 연들이 표지 뒤에서 살짝씩 비어져 나와 바람에 흔들린다.
+         밑동(아래 가운데)을 축으로 부채처럼 기울어서 위쪽 모서리만 표지 옆으로
+         드러나고, 띠가 매달린 밑동은 표지 뒤에 그대로 숨어 있다.
+         오른쪽·왼쪽에 번갈아 서고, 뒤 칸일수록 조금 더 벌어진다.
+         같은 돌풍이 한 칸씩 늦게 닿으므로 바람이 불면 한쪽 부채는 펴지고
+         다른 쪽은 접히며 차례로 일렁인다. 펼칠수록 사라진다 (1 - spread). */
+      let fan = 0;
+      if (peekIn > 0 && !c.bare && spread < 1) {
+        const side = i % 2 ? -1 : 1;
+        const open = CAR.fanBase + CAR.fanStep * (i >> 1);
+        const breathe = gRoll * .75 + fbm(T * .3 + c.seed, 90 + i) * .45;
+        fan = (side * open + breathe * CAR.fanSway * (.7 + .6 * gustLevel))
+            * (1 - spread) * peekIn;
+      }
+      const scaleY = scale * blend(1.417 / 1.41033, 1);
+      const pivot = kwPx * 1.41033 * .5 * scaleY;       // 가운데에서 밑동까지
+
+      // 손으로 끌고 돌리고 기울인 몫은 펼쳐져 있을 때만 쓴다 (blend 의 열린 쪽)
       c.el.style.transform =
-        `translate3d(${blend(hx + S.hx, c.x)}px, ${blend(hy + S.hy, c.y) + panY}px, ${depth}px) ` +
-        `rotateX(${blend(rx, c.fx)}deg) rotateY(${blend(ry, foldedYaw + c.fy)}deg) ` +
+        `translate3d(${blend(hx + S.hx + S.gx, c.x + c.dx + c.gx + c.lx)}px, ` +
+        `${blend(hy + S.hy + S.gy, c.y + c.dy + c.gy + c.ly) + panY}px, ${depth}px) ` +
+        `rotateX(${blend(rx, c.fx + c.lrx)}deg) ` +
+        `rotateY(${blend(ry, foldedYaw + c.fy + c.spin + c.lry)}deg) ` +
         `rotateZ(${blend(rz, c.rotZ)}deg) translateZ(${-(1 - spread) * (i + 1) * .15}px) ` +
-        `scale(${scale}, ${scale * blend(1.417 / 1.41033, 1)})`;
+        (fan ? `translateY(${pivot}px) rotate(${fan}deg) translateY(${-pivot}px) ` : '') +
+        `scale(${scale}, ${scaleY})`;
       // 투명도는 쓰지 않는다. 포스터는 맨 앞 연 뒤에 포개져 있다가
       // 그대로 날아 나오고, 접으면 그대로 뒤로 빨려 들어간다.
       // 아래 가장자리(v=1)가 결 때문에 어디로 밀려났는지 — 메시의 식 그대로
@@ -1342,7 +1557,7 @@
       const fitShift = (hx + S.hx) * (fitK - 1) * RIB.w / kwPx;
       for (let k = 0; k < c.ribs.length; k++) {
         stepRib(c.ribs[k], now, wind, i, k);
-        drawRib(c.ribs[k], now, i, k, spread, warp, fitK, fitShift);
+        drawRib(c.ribs[k], now, i, k, spread, warp, fitK, fitShift, fan);
       }
 
       px = c.x;  py = c.y;  psx = sx;  psy = sy;  pw = wide;
@@ -1356,24 +1571,66 @@
   const WORKS = Array.isArray(window.WORKS) ? window.WORKS : [];
   const work      = document.getElementById('work');
   const workSheet = document.getElementById('workSheet');
+  const workNo    = document.getElementById('workNo');
   const workTitle = document.getElementById('workTitle');
   const workInstagram = document.getElementById('workInstagram');
   const workLead  = document.getElementById('workLead');
-  const workBody  = document.getElementById('workBody');
   const workX     = document.getElementById('workX');
   const workPrev  = document.getElementById('workPrev');
   const workNext  = document.getElementById('workNext');
+  const workMode = document.getElementById('workMode');
+  const workModeStatus = document.getElementById('workModeStatus');
   const workRow   = work && work.querySelector('.work-row');
 
-  let openIdx = -1, closeTimer = 0;
+  let openIdx = -1;
   let openedAt = 0, navAnim = null, navBusy = false;
+  let workSession = 0, workTrigger = null;
+  let workTextMode = false, workModeRequest = 0;
+
+  const resetWorkMode = () => {
+    ++workModeRequest;
+    workMode.setAttribute('aria-checked', String(workTextMode));
+    workMode.removeAttribute('aria-busy');
+    workModeStatus.textContent = '';
+  };
+
+  workMode.addEventListener('click', async () => {
+    if (!work.open || openIdx < 0 || navBusy) return;
+    const next = workMode.getAttribute('aria-checked') !== 'true';
+    const request = ++workModeRequest;
+    const index = openIdx;
+    workMode.setAttribute('aria-checked', String(next));
+    workModeStatus.textContent = '';
+    if (next === workTextMode) {
+      workMode.removeAttribute('aria-busy');
+      return;
+    }
+
+    workMode.setAttribute('aria-busy', 'true');
+    try {
+      await loadPageImage(index, next);
+      if (request !== workModeRequest) return;
+      workSheet.src = pageImageSrc(index, next);
+      workSheet.alt = '';
+      workTextMode = next;
+    } catch {
+      if (request !== workModeRequest) return;
+      workMode.setAttribute('aria-checked', String(workTextMode));
+      workModeStatus.textContent = imageLoadError;
+    } finally {
+      if (request === workModeRequest) workMode.removeAttribute('aria-busy');
+    }
+  });
 
   // 지금 커서 밑에 있는 뒤 연 (앞에서부터 찾는다 — 앞 연이 뒤를 가리므로)
   const carAt = (x, y) => {
     if (S.sp < 0.9 || openIdx >= 0 || !work) return -1;
     for (let i = 0; i < cars.length; i++) {
       const r = cars[i].el.getBoundingClientRect();
-      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return i;
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        pickRect = r;                     // 손이 닿은 쪽으로 기울 때 쓴다
+        return i;
+      }
     }
     return -1;
   };
@@ -1381,42 +1638,48 @@
   /* 아래 두 숫자는 yeon.css 의 workUp / workDown 길이와 같아야 한다 */
   const OPEN_MS = 600, CLOSE_MS = 400;
 
-  const sheetSrc = i => cars[i].img.src || cars[i].img.dataset.src;
-
+  /* 이름 앞에 쪽 번호(#1 ~ #7)를 단다. 줄연 앞에서부터 센 포스터 순서다.
+     그 밑에 글 내용(lead)을 싣는다. 작품 설명(body)은 화면에 내지 않는다
+     — works.js 에는 남겨 둔다. */
   const fillWork = i => {
     const w = WORKS[i] || {};
+    workNo.textContent = '#' + (i + 1);
     workTitle.textContent = w.title || '';
     workInstagram.textContent = w.instagram || '';
     workInstagram.hidden = !workInstagram.textContent;
-    workLead.textContent  = w.lead  || '';
-    workBody.textContent  = w.body  || '';
+    workLead.textContent = w.lead || '';
+    workLead.hidden = !workLead.textContent;
   };
 
   /* 양옆 화살표를 포스터 세로 가운데에 맞춘다.
      (좁은 화면에서는 글이 포스터 밑에 붙어서 화면 가운데와 어긋난다.
       offsetTop 은 올라오는 애니메이션의 transform 을 무시하므로 제자리 기준이다) */
   const placeNav = () => {
-    if (!work || work.hidden) return;
+    if (!work.open) return;
     // .work-row 가 transform 을 가져서 브라우저에 따라 offsetParent 가 되므로 .work 까지 더해 올라간다
     let y = workSheet.offsetHeight / 2;
     for (let el = workSheet; el && el !== work; el = el.offsetParent) y += el.offsetTop;
     work.style.setProperty('--nav-y', y + 'px');
   };
 
-  const openWork = async i => {
-    if (!work || openIdx >= 0 || !cars[i] || cars[i].bare) return;
+  const openWork = async (i, trigger = kiteToggle) => {
+    if (openIdx >= 0 || work.open || !cars[i] || cars[i].bare) return;
+    const session = ++workSession;
     openIdx = i;
-    fillWork(i);
+    workTextMode = textMode;
+    resetWorkMode();
 
     // 그림이 다 풀린 뒤에 띄운다. 바로 띄우면 한두 프레임이 비어 깜빡인다.
-    const src = sheetSrc(i);
+    const src = pageImageSrc(i, workTextMode);
     if (workSheet.getAttribute('src') !== src) workSheet.src = src;
-    try { await workSheet.decode(); } catch (e) { /* 캐시에 있으면 그냥 넘어간다 */ }
-    if (openIdx !== i) return;
+    await workSheet.decode().catch(() => {});
+    if (session !== workSession) return;
 
-    clearTimeout(closeTimer);
-    work.classList.remove('on', 'out');
-    work.hidden = false;
+    fillWork(i);
+    workSheet.alt = workSheet.naturalWidth ? '' : '포스터를 불러오지 못했습니다.';
+    workLead.scrollTop = 0;
+    workTrigger = trigger;
+    work.showModal();
     void work.offsetWidth;              // 올라오기 전 자리를 한 번 굳힌다
     placeNav();
     work.classList.add('on');           // 화면 밑에서 쫀득하게 올라온다
@@ -1431,13 +1694,16 @@
   const NAV_SHIFT = 56;                 // 옆으로 밀려나는 거리(px)
   const stepWork = async dir => {
     if (!work || openIdx < 0 || navBusy || !work.classList.contains('on')) return;
-    if (performance.now() - openedAt < OPEN_MS) return;   // 올라오는 중에는 기다린다
+    if (flagMotion.matches && performance.now() - openedAt < OPEN_MS) return;
     const list = cars.map((c, i) => (c.bare ? -1 : i)).filter(i => i >= 0);
     if (list.length < 2) return;
     const j = list[(list.indexOf(openIdx) + dir + list.length) % list.length];
 
     navBusy = true;
-    const src = sheetSrc(j);
+    resetWorkMode();
+    workMode.setAttribute('aria-disabled', 'true');
+    const session = workSession;
+    const src = pageImageSrc(j, workTextMode);
     const pre = new Image();
     pre.src = src;
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches || !workRow.animate;
@@ -1448,12 +1714,15 @@
     navAnim = out;
     await Promise.all([pre.decode().catch(() => {}), out && out.finished.catch(() => {})]);
 
-    if (openIdx < 0) { navBusy = false; return; }          // 그 사이 닫았다
+    if (session !== workSession) return;
+    workSheet.src = src;
+    await workSheet.decode().catch(() => {});
+    if (session !== workSession) return;
     openIdx = j;
     fillWork(j);
-    workSheet.src = src;
-    try { await workSheet.decode(); } catch (e) { /* 이미 풀려 있다 */ }
-    if (openIdx !== j) { navBusy = false; return; }
+    workSheet.alt = workSheet.naturalWidth ? '' : '포스터를 불러오지 못했습니다.';
+    workLead.scrollTop = 0;
+    placeNav();
 
     if (!still) {
       const inn = workRow.animate(
@@ -1463,35 +1732,50 @@
       if (out) out.cancel();
       navAnim = inn;
       await inn.finished.catch(() => {});
+      if (session !== workSession) return;
     }
     navAnim = null;
     navBusy = false;
-    placeNav();
+    workMode.removeAttribute('aria-disabled');
   };
 
   const closeWork = () => {
     if (!work || openIdx < 0) return;
+    ++workSession;
     openIdx = -1;
-    if (navAnim) { navAnim.cancel(); navAnim = null; }
+    navAnim?.cancel();
+    navAnim = null;
+    navBusy = false;
+    resetWorkMode();
+    workMode.removeAttribute('aria-disabled');
+    if (!work.open) return;
 
     work.classList.remove('on');
     work.classList.add('out');          // 살짝 치켰다가 아래로 내려간다
 
-    clearTimeout(closeTimer);
-    closeTimer = setTimeout(() => {
-      work.hidden = true;
+    const finishClose = () => {
+      work.close();
       work.classList.remove('out');
-      // src 는 그대로 둔다 — 다음에 열 때 다시 풀지 않아도 되므로 안 깜빡인다
-    }, CLOSE_MS);
+      const fromGallery = workTrigger === galleryToggle || workTrigger === menuToggle;
+      const trigger = fromGallery ? (mobileMenu.matches ? menuToggle : galleryToggle) : workTrigger;
+      trigger?.focus({ preventScroll: true });
+      workTrigger = null;
+    };
+    if (flagMotion.matches) setTimeout(finishClose, CLOSE_MS);
+    else finishClose();
   };
 
   if (work) {
     workX.addEventListener('click', closeWork);
+    work.addEventListener('cancel', e => {
+      e.preventDefault();
+      closeWork();
+    });
     workPrev.addEventListener('click', () => stepWork(-1));
     workNext.addEventListener('click', () => stepWork(1));
 
-    /* 손가락으로 옆으로 쓸어 넘기기 (.sky 가 touch-action: none 이라 끝까지 받는다) */
-    let swipe = null, swipedAt = 0;
+    /* 옆으로 쓸면 작품을 넘기고, 위아래로 쓸면 긴 글을 읽는다. */
+    let swipe = null, swipedAt = -Infinity;
     work.addEventListener('pointerdown', e => {
       if (e.pointerType === 'mouse' || !e.isPrimary || e.target.closest('button')) return;
       swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -1508,16 +1792,16 @@
 
     work.addEventListener('click', e => {
       if (performance.now() - swipedAt < 400) return;      // 쓸어 넘긴 손가락은 닫기가 아니다
-      if (!e.target.closest('.work-sheet, .work-text, .work-nav')) closeWork();
+      if (!e.target.closest('.work-sheet, .work-text, .work-nav, .page-mode')) closeWork();
     });
     window.addEventListener('resize', placeNav);
     window.addEventListener('keydown', e => {
-      if (openIdx >= 0 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      if (work.open && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
         stepWork(e.key === 'ArrowLeft' ? -1 : 1);
         return;
       }
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || work.open) return;
       if (openIdx >= 0) closeWork();
       else if (menu.querySelector('[aria-expanded="true"]')) closeMenuPanel();
       else if (menuToggle.getAttribute('aria-expanded') === 'true') closeMobileMenu();
@@ -1550,6 +1834,10 @@
   /* img 자리에 같은 크기의 canvas 를 세우고, 원본은 그리기용으로만 둔다 */
   const makeSheet = (img, seed, fit) => {
     const cv = document.createElement('canvas');
+    const ctx = cv.getContext('2d');
+    const off = document.createElement('canvas');
+    const print = off.getContext('2d');
+    if (!ctx || !print) return null;
     cv.className = img.className;
     cv.setAttribute('aria-hidden', 'true');
     img.after(cv);
@@ -1557,10 +1845,8 @@
     img.style.display = 'none';
     // fit : 폭을 붙들어 둘지. 나는 책은 제본된 표지라 테두리(두께 면)에
     //       딱 맞아야 하므로 폭이 줄지 않고 안쪽만 휜다.
-    const sh = { img, cv, ctx: cv.getContext('2d'), off: document.createElement('canvas'),
+    const sh = { img, cv, ctx, off, print, source: '', revision: 0,
                  w: 0, h: 0, seed, fit: !!fit, ready: false };
-    const mark = () => { sh.ready = false; };
-    img.addEventListener('load', mark);
     sheets.push(sh);
     return sh;
   };
@@ -1569,14 +1855,20 @@
      svg 를 그리면 너무 무겁다) */
   const syncSheet = sh => {
     const w = sh.cv.offsetWidth, h = sh.cv.offsetHeight;
-    if (!w || !h || !sh.img.complete || !sh.img.naturalWidth) return false;
-    if (sh.ready && sh.w === w && sh.h === h) return true;
-    sh.w = w;  sh.h = h;
-    sh.cv.width  = sh.off.width  = Math.round(w * DPR);
-    sh.cv.height = sh.off.height = Math.round(h * DPR);
-    const oc = sh.off.getContext('2d');
-    oc.clearRect(0, 0, sh.off.width, sh.off.height);
-    oc.drawImage(sh.img, 0, 0, sh.off.width, sh.off.height);
+    const img = sh.img;
+    if (!w || !h || !img.complete || !img.naturalWidth) return false;
+    const source = img.currentSrc || img.src;
+    if (sh.w !== w || sh.h !== h) {
+      sh.w = w;  sh.h = h;
+      sh.cv.width  = sh.off.width  = Math.round(w * DPR);
+      sh.cv.height = sh.off.height = Math.round(h * DPR);
+    } else if (sh.ready && sh.source === source) {
+      return true;
+    }
+    sh.print.clearRect(0, 0, sh.off.width, sh.off.height);
+    sh.print.drawImage(img, 0, 0, sh.off.width, sh.off.height);
+    sh.source = source;
+    sh.revision++;
     sh.ready = true;
     return true;
   };
@@ -1821,7 +2113,7 @@
         uniform vec2 sheet, viewportSize, origin;
         uniform float phase, amplitude;
         varying vec2 ink;
-        varying float shade;
+        varying float shade, shadeBack;
         void main() {
           float u = uv.x, v = uv.y;
           float ripple = u*8.5 + v*1.8 - phase;
@@ -1836,15 +2128,21 @@
                             -projected.y*2.0/viewportSize.y,0.,w);
           ink = uv;
           vec3 normal = normalize(mat3(pose)*vec3(-slope,0.,1.));
-          shade = .74 + .32*max(0.,dot(normal,normalize(vec3(.62,-.24,.76))));
+          vec3 light = normalize(vec3(.62,-.24,.76));
+          shade = .74 + .32*max(0.,dot(normal,light));
+          shadeBack = .74 + .32*max(0.,dot(-normal,light));   // 뒤집혔을 때 보이는 면
         }`],
       [gl.FRAGMENT_SHADER, `precision mediump float;
         uniform sampler2D artwork;
         varying vec2 ink;
-        varying float shade;
+        varying float shade, shadeBack;
         void main() {
           vec4 color = texture2D(artwork,ink);
-          gl_FragColor = vec4(mix(vec3(1.),color.rgb,color.a)*shade,1.);
+          vec3 paper = mix(vec3(1.),color.rgb,color.a);
+          float lit = shade;
+          // 손으로 돌려 뒷면이 보이면 흰 종이 너머로 그림이 아주 옅게 비친다
+          if (!gl_FrontFacing) { paper = mix(vec3(.975,.97,.955), paper, .16); lit = shadeBack; }
+          gl_FragColor = vec4(paper*lit,1.);
         }`]
     ];
     for (const [type, source] of shaders) {
@@ -1876,14 +2174,15 @@
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triangles), gl.STATIC_DRAW);
     const uniforms = Object.fromEntries(['pose', 'sheet', 'viewportSize', 'origin', 'phase', 'amplitude']
       .map(name => [name, gl.getUniformLocation(program, name)]));
-    const pages = cars.map(car => ({ car, texture: gl.createTexture(), source: '', width: 0, height: 0 }));
+    const pages = cars.map(car => ({ car, texture: gl.createTexture(), revision: 0 }));
     canvas.className = 'train-mesh';
     canvas.setAttribute('aria-hidden', 'true');
     train.append(canvas);
     canvas.addEventListener('webglcontextlost', () => train.classList.remove('has-mesh'));
 
     return (time, power) => {
-      const ready = S.sp > .02 && !gl.isContextLost()
+      // 접혀 있을 때도 그린다 — 뒤 연들이 표지 옆으로 비어져 나오므로 (PEEK)
+      const ready = (S.sp > .02 || PEEK) && !gl.isContextLost()
         && pages.every(({ car }) => syncSheet(car.sheet));
       train.classList.toggle('has-mesh', ready);
       if (!ready) return false;
@@ -1902,17 +2201,14 @@
       gl.clear(gl.COLOR_BUFFER_BIT);
       // Paint the back cover first so lower-numbered pages always overlap it.
       for (let i = pages.length - 1; i >= 0; i--) {
-        const page = pages[i], { car } = page, { sheet, img } = car;
-        const source = img.currentSrc || img.src;
+        const page = pages[i], { car } = page, { sheet } = car;
         gl.bindTexture(gl.TEXTURE_2D, page.texture);
-        if (source !== page.source || sheet.w !== page.width || sheet.h !== page.height) {
+        if (sheet.revision !== page.revision) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet.off);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          page.source = source;
-          page.width = sheet.w;
-          page.height = sheet.h;
+          page.revision = sheet.revision;
         }
         const y = (sheet.h - kite.offsetHeight) / 2;
         const pose = new DOMMatrix().translate(0, y).multiply(new DOMMatrix(car.el.style.transform));
@@ -1925,7 +2221,7 @@
       return true;
     };
   }
-  const drawTrainMesh = !reduce && makeTrainMesh();
+  const drawTrainMesh = !reduce && cars.every(car => car.sheet) && makeTrainMesh();
 
   // 밝기는 이제 canvas 에 걸어야 한다
   for (const f of faces) f.el = kite.querySelector(f.sel) || f.el;
@@ -2010,13 +2306,13 @@
 
       const paper = document.createElement('canvas');
       const ctx = paper.getContext('2d');
+      if (!ctx) return;
       const logo = clothContent.querySelector('img');
       const paragraph = clothContent.querySelector('p');
       let dirty = true;
       const invalidate = () => { dirty = true; };
       new ResizeObserver(invalidate).observe(clothContent);
       mobileMenu.addEventListener('change', invalidate);
-      clothContent.addEventListener('scroll', invalidate, { passive: true });
       logo.addEventListener('load', invalidate);
       document.fonts.ready.then(invalidate);
       document.fonts.addEventListener('loadingdone', invalidate);
@@ -2079,7 +2375,9 @@
     let hemY = null, sag = 0, sagRate = 0, shiver = 0, shiverPhase = 0;
     return (time, strength) => {
       const flight = flagFlights.get(clothPanel);
-      if (!drawFabric || (clothPanel.inert && !flight)) {
+      if (!drawFabric || !flagMotion.matches || (clothPanel.inert && !flight) ||
+          clothContent.scrollHeight > clothContent.clientHeight) {
+        clothPanel.classList.remove('has-cloth');
         trailingWind = 0;
         lastFrame = 0;
         gripX = hemY = null;
@@ -2283,7 +2581,10 @@
                   0.38, dt, 'jy');
 
     /* 3. 회전 — 돌던 기세는 공기 저항으로 줄고, 바람이 정면으로 되돌린다.
-          과감쇠로 맞춰 두어 왕복(흔들림)이 생기지 않는다. */
+          과감쇠로 맞춰 두어 왕복(흔들림)이 생기지 않는다.
+          뒤 연을 돌리면 그 비틀림이 줄을 타고 건너와 맨 앞 연도 같이 돈다. */
+    const [spinGot, vGot] = absorbSpin(S, -1, dt);
+    S.rotY += spinGot;  S.vRotY += vGot;
     if (!S.grab) {
       const front = Math.round(S.rotY / 360) * 360;
       S.vRotY += (front - S.rotY) * CFG.faceTorque * dt;
@@ -2319,22 +2620,43 @@
 
     /* 5-b. 커서가 올라가면 만지는 쪽이 눌리듯 기운다.
             연 한가운데를 0, 가장자리를 ±1 로 보고 그만큼 기울이고 끌어당긴다. */
-    let tlx = 0, tly = 0, ttx = 0, tty = 0;
-    if (ptr.on && (S.hover || S.grab)) {
-      const kr = kite.getBoundingClientRect();
-      const nx = clamp((ptr.x - (kr.left + kr.width  / 2)) / (kr.width  / 2 || 1), -1, 1);
-      const ny = clamp((ptr.y - (kr.top  + kr.height / 2)) / (kr.height / 2 || 1), -1, 1);
-      tlx =  nx * kwPx * CFG.touchLean;
-      tly =  ny * kwPx * CFG.touchLean * 0.82;
+    /* 손이 닿은 연(맨 앞 연이든 뒤 연이든)이 얼마나 기울지 구해 둔다.
+       뒤 연들은 이 값을 받아 칸 수만큼 덜 기운다 (stepTrain). */
+    const pressAt = r => {
+      const nx = clamp((ptr.x - (r.left + r.width  / 2)) / (r.width  / 2 || 1), -1, 1);
+      const ny = clamp((ptr.y - (r.top  + r.height / 2)) / (r.height / 2 || 1), -1, 1);
       // letter.html 의 봉투와 같게 — 손이 닿은 자리가 뒤로 눌려 들어간다.
       // 부호를 뒤집으면 닿은 자리가 앞으로 들린다.
-      ttx = -ny * CFG.touchTiltX;
-      tty =  nx * CFG.touchTiltY;
+      lean.x  =  nx * kwPx * CFG.touchLean;
+      lean.y  =  ny * kwPx * CFG.touchLean * 0.82;
+      lean.rx = -ny * CFG.touchTiltX;
+      lean.ry =  nx * CFG.touchTiltY;
+    };
+    lean.src = null;
+    if (ptr.on && (S.hover || S.grab)) {
+      lean.src = -1;
+      pressAt(kite.getBoundingClientRect());
+    } else if (ptr.on && S.pick >= 0 && pickRect) {
+      lean.src = S.pick;
+      pressAt(pickRect);
     }
-    S.hx  = smooth(S.hx,  tlx, CFG.touchEase, dt, 'hvx');
-    S.hy  = smooth(S.hy,  tly, CFG.touchEase, dt, 'hvy');
-    S.hrx = smooth(S.hrx, ttx, CFG.touchEase, dt, 'hvrx');
-    S.hry = smooth(S.hry, tty, CFG.touchEase, dt, 'hvry');
+    // 맨 앞 연은 제가 눌리면 다 기울고, 뒤 연이 눌리면 줄을 타고 덜 기운다
+    let tlx = 0, tly = 0, ttx = 0, tty = 0, leanLag = CFG.touchEase;
+    if (lean.src !== null) {
+      const far = lean.src + 1;
+      const w = Math.pow(LINK.lean, far);
+      tlx = lean.x * w;  tly = lean.y * w;  ttx = lean.rx * w;  tty = lean.ry * w;
+      leanLag += LINK.delay * far;
+    }
+    S.hx  = smooth(S.hx,  tlx, leanLag, dt, 'hvx');
+    S.hy  = smooth(S.hy,  tly, leanLag, dt, 'hvy');
+    S.hrx = smooth(S.hrx, ttx, leanLag, dt, 'hvrx');
+    S.hry = smooth(S.hry, tty, leanLag, dt, 'hvry');
+
+    // 지금 손이 닿아 있는 연 — 줄을 타고 퍼지는 늦음(delay)을 여기서부터 센다
+    if (carGrab) linkSrc = carGrab.i;
+    else if (S.grab) linkSrc = -1;
+    else if (lean.src !== null) linkSrc = lean.src;
 
     rx += S.hrx;
     ry += S.hry;
@@ -2383,8 +2705,22 @@
 
     const coverDepth = S.z + cameraDepth;
     const coverPan = displayedPan * (1 - coverDepth / PERSP);
+
+    /* 뒤 연을 끌어내면 줄에 매인 맨 앞 연도 그쪽으로 딸려 온다 (멀수록 덜).
+       뒤 연들의 자리를 정하는 hx·hy 에는 넣지 않는다 — 넣으면 뒤 연들이
+       줄연 규칙으로 한 번 더 통째로 따라와서 두 번 끌려간다. */
+    let tugX = 0, tugY = 0;
+    for (let i = 0; i < cars.length; i++) {
+      const w = linkPos(-1, i);
+      tugX += w * cars[i].dx * cars[i].mag;
+      tugY += w * cars[i].dy * cars[i].mag;
+    }
+    const kiteMag = PERSP / (PERSP - coverDepth);         // 화면 px → 제 깊이의 좌표
+    S.gx = smooth(S.gx, tugX / kiteMag, linkLag(-1, linkSrc), dt, 'sgx');
+    S.gy = smooth(S.gy, tugY / kiteMag, linkLag(-1, linkSrc), dt, 'sgy');
+
     kite.style.transform =
-      `translate3d(${(hx + S.hx).toFixed(2)}px, ${(hy + S.hy + coverPan).toFixed(2)}px, ${coverDepth.toFixed(2)}px) ` +
+      `translate3d(${(hx + S.hx + S.gx).toFixed(2)}px, ${(hy + S.hy + S.gy + coverPan).toFixed(2)}px, ${coverDepth.toFixed(2)}px) ` +
       `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) ` +
       `scale(${S.scale.toFixed(4)})`;
 
@@ -2418,9 +2754,17 @@
       // Keep each sheet's projected segments facing forward in strong gusts.
       const power = Math.min(2.55, (0.55 + 0.75 * wind) * 0.9 * waveGain);
       const drawn = drawTrainMesh && drawTrainMesh(T, power);
-      if (!drawn && S.bflip && S.sp > 0.02)
-        for (const car of cars) drawSheet(car.sheet, T, power);
+      if (!drawn && S.bflip && (S.sp > 0.02 || PEEK))
+        for (const car of cars) {
+          if (car.sheet) drawSheet(car.sheet, T, power);
+        }
     }
+
+    /* 포스터가 다 받아져 그려지기 시작하면 뒤 연들을 표지 뒤에서 천천히
+       꺼낸다. 받아지자마자 툭 튀어나오지 않게 1 초 남짓 걸려 나온다. */
+    const postersReady = PEEK && posted && cars.every(({ img, sheet }) =>
+      img.complete && (!sheet || !img.naturalWidth || sheet.ready));
+    peekIn = smooth(peekIn, postersReady ? 1 : 0, 0.55, dt, 'peek');
 
     raf = requestAnimationFrame(frame);
   };
@@ -2440,15 +2784,37 @@
         if (Math.abs(dy) < Math.abs(dx)) mobileSwipe = null;
         else {
           mobileSwipe.scrolling = true;
-          carDown = null;
+          if (!sky.hasPointerCapture(e.pointerId)) sky.setPointerCapture(e.pointerId);
           S.grab = null;
+          carGrab = null;                           // 쥐었던 뒤 연은 제 자리로 돌아간다
           sky.classList.remove('held');
         }
       }
       if (mobileSwipe?.scrolling) {
-        mobilePan = clamp(mobileSwipe.start + dy, mobileSwipe.min, mobileSwipe.max);
+        mobilePan = clamp(mobilePan + e.clientY - mobileSwipe.lastY, mobileSwipe.min, mobileSwipe.max);
+        mobileSwipe.lastY = e.clientY;
         return;
       }
+    }
+    /* 뒤 연을 쥐고 있으면 그 연이 손을 따라온다. 끈 거리는 화면의 px 이라
+       제 깊이의 좌표로 되돌려 준다 (뒤에 있을수록 작게 찍히므로 더 움직여야
+       손끝에 붙는다). 옆으로 끈 만큼 돈다 — 맨 앞 연과 같은 비율이다. */
+    if (carGrab && e.pointerId === carGrab.id) {
+      const c = cars[carGrab.i];
+      const m = c.mag || 1;
+      carGrab.tx = carGrab.ox + (e.clientX - carGrab.sx) / m;
+      carGrab.ty = carGrab.oy + (e.clientY - carGrab.sy) / m;
+      carGrab.moved = Math.max(carGrab.moved,
+        Math.hypot(e.clientX - carGrab.sx, e.clientY - carGrab.sy));
+      const nowT = performance.now();
+      const dtm  = Math.max(8, nowT - carGrab.last);
+      carGrab.last = nowT;
+      const dx = e.clientX - carGrab.px;
+      carGrab.px = e.clientX;
+      c.spin += dx * CFG.spinPerPx;
+      passSpin(carGrab.i, dx * CFG.spinPerPx, 0);     // 이웃 연과 맨 앞 연도 같이 비틀린다
+      carGrab.spin = carGrab.spin * 0.7 + dx * CFG.spinPerPx / (dtm / 1000) * 0.3;
+      return;
     }
     if (!S.grab || e.pointerId !== S.grab.id) return;
     S.grab.cx = e.clientX;  S.grab.cy = e.clientY;
@@ -2470,15 +2836,24 @@
 
     const k = S.grab.kind === 'tail' ? CFG.tailSpin : 1;
     S.rotY += dx * CFG.spinPerPx * k;                 // 손끝 그대로 돈다
+    // 펼쳐져 있으면 뒤 연들도 줄을 타고 같이 비틀린다 (접혀 있을 땐 원래 같이 돈다)
+    if (S.open) passSpin(-1, dx * CFG.spinPerPx * k, 0);
     const w = dx * CFG.spinPerPx * k / (dtm / 1000);  // 도/초
     S.grab.spin = S.grab.spin * 0.7 + w * 0.3;        // 놓을 때 남길 기세
   };
 
   const ptr = { x: -1, y: -1, on: false };
   window.addEventListener('pointermove', e => {
+    if (!e.isPrimary) return;
     ptr.x = e.clientX;  ptr.y = e.clientY;  ptr.on = true;
     onMove(e);
   }, { passive: true });
+  /* 손가락은 움직이기 전엔 pointermove 가 없다. 닿는 순간부터 그 자리가
+     눌리듯 기울어야 '만져지는' 느낌이 나므로 누를 때도 자리를 잡는다. */
+  window.addEventListener('pointerdown', e => {
+    if (!e.isPrimary) return;
+    ptr.x = e.clientX;  ptr.y = e.clientY;  ptr.on = true;
+  }, { passive: true, capture: true });
   /* 잡히는 곳은 연 그 자체 + 꼬리 천.
      (3D 변환된 요소는 브라우저 히트테스트에 사각지대가 있어 직접 짚는다) */
   const onBody = (x, y) => {
@@ -2493,32 +2868,50 @@
       sky.classList.remove('over', 'pick');
       return;
     }
-    S.hover = S.grab ? true : onKite(ptr.x, ptr.y);
-    S.pick  = (S.hover || S.grab) ? -1 : carAt(ptr.x, ptr.y);
+    if (carGrab) {                                   // 뒤 연을 쥐고 있는 동안은 그 연만 본다
+      S.hover = false;
+      S.pick = carGrab.i;
+      pickRect = cars[carGrab.i].el.getBoundingClientRect();
+    } else {
+      S.hover = S.grab ? true : onKite(ptr.x, ptr.y);
+      // 모바일에서 줄을 위아래로 훑는 중이면 손가락 밑 연을 만지는 게 아니다
+      S.pick  = (S.hover || S.grab || mobileSwipe?.scrolling) ? -1 : carAt(ptr.x, ptr.y);
+    }
     sky.classList.toggle('over', S.hover && !S.grab);
-    sky.classList.toggle('pick', S.pick >= 0);
+    sky.classList.toggle('pick', S.pick >= 0 && !carGrab);
   };
 
-  let carDown = null, mobileSwipe = null;
+  /* 손가락을 떼면 '커서가 올라가 있는' 상태도 같이 끝난다.
+     (마우스와 달리 떼고 나면 화면 위에 남아 있는 손이 없다) */
+  const liftTouch = e => {
+    if (e.pointerType === 'mouse') return;
+    ptr.on = false;
+    S.hover = false;  S.pick = -1;
+    sky.classList.remove('over', 'pick');
+  };
+
+  let mobileSwipe = null;
 
   const mobileScrollBounds = () => {
+    const viewport = sky.getBoundingClientRect();
     const cards = [kite, ...cars.map(car => car.el)];
     const bounds = cards.map(card => card.getBoundingClientRect());
     const top = Math.min(...bounds.map(rect => rect.top)) - displayedPan;
     const bottom = Math.max(...bounds.map(rect => rect.bottom)) - displayedPan;
     return {
-      min: Math.min(0, vh - 92 - bottom),
-      max: Math.max(0, Math.min(140, vh * .2) - top)
+      min: Math.min(0, viewport.bottom - 92 - bottom),
+      max: Math.max(0, viewport.top + Math.min(140, viewport.height * .2) - top)
     };
   };
 
   sky.addEventListener('wheel', e => {
-    if (!S.open || S.sp < 1 || S.grab || openIdx >= 0 || e.ctrlKey) return;
+    if (!S.open || S.grab || carGrab || openIdx >= 0 || e.ctrlKey) return;
+    if (!mobileMenu.matches && S.sp < 1) return;
     if (e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .work')) return;
     if (menu.querySelector('[aria-expanded="true"]') || !e.deltaY) return;
     e.preventDefault();
     const units = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? vh : 1;
-    if (vw <= 760) {
+    if (mobileMenu.matches) {
       const { min, max } = mobileScrollBounds();
       mobilePan = clamp(mobilePan - e.deltaY * units, min, max);
       return;
@@ -2536,18 +2929,31 @@
   });
 
   sky.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0 || S.grab || carGrab || mobileSwipe) return;
     if (openIdx >= 0 || e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode')) return;
     if (menuToggle.getAttribute('aria-expanded') === 'true') return;
-    if (vw <= 760 && S.open && S.sp >= .9 && e.isPrimary) {
+    if (mobileMenu.matches && S.open) {
       const { min, max } = mobileScrollBounds();
-      mobileSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY, start: mobilePan, min, max, scrolling: false };
+      mobileSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY, lastY: e.clientY, min, max, scrolling: false };
     }
     const body = onBody(e.clientX, e.clientY);
     const hit  = body ? null : tailHit(e.clientX, e.clientY);
     if (!body && !hit) {
       const ci = carAt(e.clientX, e.clientY);        // 뒤 연을 눌렀나
       if (ci >= 0) {
-        carDown = { i: ci, x: e.clientX, y: e.clientY, t: performance.now() };
+        // 톡 누르면 설명창, 쥐고 끌면 맨 앞 연처럼 손을 따라온다
+        const c = cars[ci];
+        const now = performance.now();
+        carGrab = {
+          i: ci, id: e.pointerId,
+          sx: e.clientX, sy: e.clientY, px: e.clientX,
+          ox: c.dx, oy: c.dy, tx: c.dx, ty: c.dy,  // 돌아가던 중에 다시 잡아도 그 자리에서
+          spin: 0, last: now, t0: now, moved: 0
+        };
+        c.vSpin = 0;
+        S.pick = ci;
+        try { sky.setPointerCapture(e.pointerId); } catch (_) { /* 포인터가 이미 떠난 경우 */ }
+        sky.classList.add('held');
         e.preventDefault();
       }
       return;
@@ -2574,19 +2980,28 @@
   });
 
   const onUp = e => {
+    if (!e.isPrimary) return;
+    liftTouch(e);
+    const released = e.type === 'pointerup';
     if (mobileSwipe?.id === e.pointerId) {
       const scrolling = mobileSwipe.scrolling;
       mobileSwipe = null;
       if (scrolling) return;
     }
-    if (carDown) {                                   // 끌지 않고 눌렀으면 설명창
-      const d  = Math.hypot(e.clientX - carDown.x, e.clientY - carDown.y);
-      const dt = performance.now() - carDown.t;
-      const i  = carDown.i;
-      carDown = null;
+    if (carGrab && e.pointerId === carGrab.id) {     // 쥐었던 뒤 연을 놓는다
+      const { i, sx, sy, moved, t0 } = carGrab;
+      const c = cars[i];
+      c.vSpin = released ? clamp(carGrab.spin, -220, 220) : 0;
+      passSpin(i, 0, c.vSpin);                      // 놓을 때의 기세도 줄을 타고 나눈다
+      // 손에서 떠난 기세는 조금만 남긴다 (휙 날아가 버리지 않게)
+      V['cdx' + i] = (V['cdx' + i] || 0) * 0.45;
+      V['cdy' + i] = (V['cdy' + i] || 0) * 0.45;
+      carGrab = null;
+      sky.classList.remove('held');
+      const distance = Math.max(moved, Math.hypot(e.clientX - sx, e.clientY - sy));
       // 뒤표지는 책을 덮는 자리다 — 누르면 줄연이 접힌다
-      if (d < 8 && dt < 450) {
-        if (cars[i] && cars[i].bare) toggleTrain();
+      if (released && distance < 8 && performance.now() - t0 < 450) {
+        if (c.bare) toggleTrain();
         else openWork(i);
       }
       return;
@@ -2594,11 +3009,12 @@
     if (!S.grab || e.pointerId !== S.grab.id) return;
 
     // 끌지 않고 톡 누른 거라면 펼치기 / 접기
-    if (S.grab.kind === 'body' && S.grab.moved < 7 &&
+    if (released && S.grab.kind === 'body' && S.grab.moved < 7 &&
         performance.now() - S.grab.t0 < 350) toggleTrain();
 
     const cap = S.grab.kind === 'tail' ? CFG.tailFling : 220;
-    S.vRotY = clamp(S.grab.spin, -cap, cap);
+    S.vRotY = released ? clamp(S.grab.spin, -cap, cap) : 0;
+    if (S.open) passSpin(-1, 0, S.vRotY);
     // 손에서 떠난 기세는 조금만 남긴다 (휙 날아가 버리지 않게)
     V.ox = (V.ox || 0) * 0.45;
     V.oy = (V.oy || 0) * 0.45;
@@ -2608,6 +3024,10 @@
 
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
+  sky.addEventListener('lostpointercapture', e => {
+    // 터치 시작점에서 .sky 로 캡처를 옮길 때도 자식의 이벤트가 올라온다.
+    if (e.target === sky) onUp(e);
+  });
   sky.addEventListener('dragstart', e => e.preventDefault());
 
   /* 탭이 가려지면 멈춘다. 배경에서 계속 그리면 브라우저가 메모리를 회수하면서

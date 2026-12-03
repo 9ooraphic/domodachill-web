@@ -117,6 +117,7 @@
     const spriteSize = 48;
     snowflake.width = snowflake.height = spriteSize;
     const paint = snowflake.getContext('2d');
+    if (!paint) return { set() {} };
     const core = spriteSize / 2;
     const halo = paint.createRadialGradient(core, core, 0, core, core, core);
     for (let i = 0; i <= 8; i++) {
@@ -247,15 +248,17 @@
   /* ------------------------------------------------------------------ */
 
   let shown  = null;
+  let shownAt = null;
   let manual = false;      // 시간바에서 날씨를 흉내 내는 중이면 자동 갱신이 덮지 않는다
+  let lastRequest = 0;
+  let pendingAt = null;
 
-  function apply(raw, from) {
-    const w = decode(raw.code, raw.cloud);
-    w.wind = raw.wind;
-    w.from = from;
+  function apply(raw, from, locationKey = null) {
+    const w = raw && { ...decode(raw.code, raw.cloud), wind: raw.wind, from };
     shown = w;
+    shownAt = locationKey;
     window.SKY.weather(w);
-    fx.set(w);
+    fx.set(w || { kind: 'clear' });
     window.dispatchEvent(new CustomEvent('sky:weather', { detail: w }));
     return w;
   }
@@ -266,22 +269,32 @@
 
     const lat = +window.SKY.where.lat.toFixed(2);
     const lon = +window.SKY.where.lon.toFixed(2);
+    const locationKey = lat + ',' + lon;
+    if (!force && pendingAt === locationKey) return;
+    const request = ++lastRequest;
+    pendingAt = null;
 
     const hit = store.get();
     if (!force && fresh(hit, lat, lon)) {
-      if (!hit.fail) apply(hit.raw, '저장해 둔 값');
+      if (!hit.fail) apply(hit.raw, '저장해 둔 값', locationKey);
+      else if (shownAt !== locationKey) apply(null);
       return;
     }
 
+    pendingAt = locationKey;
     try {
       const raw = await fetchNow(lat, lon);
+      if (request !== lastRequest) return;
       store.set({ t: Date.now(), lat: lat, lon: lon, raw: raw });
-      apply(raw, '방금 받아 옴');
+      apply(raw, '방금 받아 옴', locationKey);
     } catch (err) {
+      if (request !== lastRequest) return;
       /* 못 받아 왔다 — 하늘은 시간만으로 칠한 그대로 둔다.
          잠깐 쉬었다 다시 해 본다 (계속 두드리지 않는다) */
       store.set({ t: Date.now(), lat: lat, lon: lon, fail: true });
-      window.dispatchEvent(new CustomEvent('sky:weather', { detail: null }));
+      if (shownAt !== locationKey) apply(null);
+    } finally {
+      if (request === lastRequest) pendingAt = null;
     }
   }
 
@@ -291,7 +304,7 @@
 
   /* 방문자가 위치 권한을 주면 좌표가 바뀐다 → 그곳 날씨를 새로 받는다.
      (저장해 둔 값은 좌표가 다르면 어차피 안 쓴다) */
-  window.addEventListener('sky:where', () => refresh(true));
+  window.addEventListener('sky:where', () => refresh(false));
   setInterval(() => refresh(false), CFG.cache * 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(false); });
 
@@ -302,6 +315,8 @@
     decode:  decode,
     fake(code, cloud, wind) {               // 실제로 받아 오지 않고 그려만 본다
       manual = true;
+      ++lastRequest;
+      pendingAt = null;
       return apply({ code: code, cloud: cloud == null ? 100 : cloud, wind: wind == null ? 12 : wind }, '흉내');
     },
     cfg: CFG

@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>연 — domodachill</title>
   <meta name="description" content="domodachill 프로젝트 — 연">
-  <link rel="stylesheet" href="assets/css/yeon.css?v=32">
+  <link rel="stylesheet" href="assets/css/yeon.css?v=38">
 
   <!-- Adobe Fonts : proxima-nova-hangeul, adobe-garamond-pro -->
   <script>
@@ -52,17 +52,18 @@
     <nav class="yeon-menu" id="yeonMenu" aria-label="연 메뉴" lang="en">
       <button id="aboutToggle" type="button" aria-controls="aboutPanel" aria-expanded="false">About</button>
       <button id="booksFlyToggle" type="button" aria-controls="booksFlyPanel" aria-expanded="false">When Books Fly</button>
-      <button type="button" aria-pressed="false">Gallery</button>
+      <button id="galleryToggle" type="button" aria-haspopup="dialog" aria-controls="work">Gallery</button>
     </nav>
 
     <button type="button" class="page-mode" id="pageMode" role="switch"
             aria-label="글 버전" aria-checked="false" hidden></button>
+    <p class="page-mode-status" id="pageModeStatus" role="status"></p>
 
     <section class="info-panel" id="aboutPanel" aria-labelledby="aboutToggle" inert>
       <button class="info-close" id="aboutClose" type="button" aria-label="About 닫기"></button>
       <div class="info-content">
         <img class="info-image" src="domodachill_about_cloth.svg" alt="도모다칠 로고와 일곱 캐릭터" width="293" height="293">
-        <p>도모다칠은 일본어로 친구를 뜻하는 ‘도모다치(ともだち)’와 숫자 ‘7’을 합쳐 만든 이름으로, 7명의 친구가 함께하는 그래픽 디자인 소모임입니다. 디자인을 좋아한다는 이유 하나로 모인 우리는 11/11(수)-&#8203;12/9(수)까지 약 5주동안 함께 작업하고, 서로의 생각을 나누며, 하나의 프로제트를 만들었습니다!</p>
+        <p>도모다칠은 일본어로 친구를 뜻하는 ‘도모다치(ともだち)’와 숫자 ‘7’을 합쳐 만든 이름으로, 7명의 친구가 함께하는 그래픽 디자인 소모임입니다. 디자인을 좋아한다는 이유 하나로 모인 우리는 11/11(수)-&#8203;12/9(수)까지 약 5주 동안 함께 작업하고, 서로의 생각을 나누며, 하나의 프로젝트를 만들었습니다!</p>
       </div>
     </section>
 
@@ -81,6 +82,7 @@
       <div class="train" id="train" aria-hidden="true"></div>
 
       <div class="kite" id="kite">
+        <button class="kite-toggle" id="kiteToggle" type="button" aria-label="책 펼치기"></button>
         <img class="face front" src="bookcover.svg" alt="연 앞면" draggable="false">
         <div class="face back" aria-hidden="true"></div>
 
@@ -105,32 +107,39 @@
       </div>
     </div>
     <!-- 작품 설명 : 뒤 연을 누르면 포스터가 커지면서 열린다 -->
-    <div class="work" id="work" hidden>
-      <button class="work-x" id="workX" type="button" aria-label="닫기"></button>
+    <dialog class="work" id="work" aria-labelledby="workTitle">
+      <button class="work-x" id="workX" type="button" aria-label="닫기" autofocus></button>
       <button class="work-nav work-prev" id="workPrev" type="button" aria-label="이전 작품"></button>
       <button class="work-nav work-next" id="workNext" type="button" aria-label="다음 작품"></button>
       <div class="work-row">
         <img class="work-sheet" id="workSheet" alt="" draggable="false">
+        <!-- 작은 이름표(#쪽번호 이름 @인스타그램) 밑에 글 내용. 작품 설명(body)은 싣지 않는다 -->
         <div class="work-text" id="workText">
           <div class="work-heading">
-            <h2 class="work-title" id="workTitle"></h2>
+            <h2 class="work-title"><span class="work-no" id="workNo"></span> <span id="workTitle"></span></h2>
             <span class="work-instagram" id="workInstagram" hidden></span>
           </div>
-          <p class="work-lead"  id="workLead"></p>
-          <p class="work-body"  id="workBody"></p>
+          <p class="work-lead" id="workLead"></p>
         </div>
       </div>
-    </div>
+      <button type="button" class="page-mode" id="workMode" role="switch"
+              aria-label="작품 글 버전" aria-checked="false"></button>
+      <p class="page-mode-status" id="workModeStatus" role="status"></p>
+    </dialog>
   </main>
 
   <script src="assets/js/sky.js?v=2"></script>
-  <script src="assets/js/weather.js?v=2"></script>
+  <script src="assets/js/weather.js?v=3"></script>
   <script src="assets/js/works.js"></script>
-  <script src="assets/js/yeon.js?v=32"></script>
+  <script src="assets/js/yeon.js?v=37"></script>
 
-  <!-- ─── 임시 테스트용 시간바 ───────────────────────────────────────
-       24시간 동안 하늘이 어떻게 변하는지 보는 용도입니다.
-       다 보셨으면 아래 한 줄만 지우면 흔적 없이 사라집니다. -->
-  <script src="assets/js/sky-debug.js"></script>
+  <!-- 주소에 ?debug=1 을 붙이면 하늘 테스트용 시간바를 띄운다. -->
+  <script>
+    if (new URLSearchParams(location.search).get('debug') === '1') {
+      const debug = document.createElement('script');
+      debug.src = 'assets/js/sky-debug.js?v=2';
+      document.body.append(debug);
+    }
+  </script>
 </body>
 </html>
