@@ -345,7 +345,10 @@ body {
   position: absolute;
   inset: 0;
   background: url("../../backcover.svg") center / 100% 100% no-repeat;
-  opacity: clamp(0, calc(1 - var(--sp, 0) * 6), 1);
+  /* 책의 뒤는 맨 뒷장(뒤표지)의 뒷면이다 — 흰 종이 너머로 뒤표지 그림이
+     거울처럼 아주 옅게 비친다 (WebGL 표지 메시와 같게). 펼치면 사라진다. */
+  transform: scaleX(-1);
+  opacity: clamp(0, calc(.16 - var(--sp, 0)), .16);
 }
 
 /* ------------------------------------------------------------------ */

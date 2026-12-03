@@ -842,8 +842,8 @@
     };
   };
   /* 표지 천의 결 (표지 메시 셰이더의 surfaceAt() 과 같은 식, px).
-     펼칠수록(grow) 연살이 붙어 살 자리가 붙들리고 살 사이 칸이 부푼다.
-     접혀 있을 땐 grow 가 0 이라 예전 그대로 책 표지가 통째로 휜다. */
+     연살(grow)이 붙어 있으면 살 자리가 붙들리고 살 사이 칸이 부푼다.
+     grow 가 0 이면 책 표지가 통째로 휜다. 지금 표지는 늘 grow 1 이다. */
   const COVER_BILLOW = .045;
   const coverSurface = (u, v, cw) => {
     const ph = u * 7 + v * 1.8 - cw.time * 2.8;
@@ -858,7 +858,8 @@
       rise:  cw.flex * cw.w * .02 * (u - .5) * Math.cos(ph) * held
     };
   };
-  // 연살이 얼마나 나와 있는지 (0 ~ 1). 접힌 책엔 없고 펼치면서 자라난다
+  /* 뒤 연(포스터)의 연살이 얼마나 나와 있는지 (0 ~ 1). 접힌 책 안에선 없고
+     펼치면서 자라난다. 표지 뒷면의 연살은 늘 붙어 있다 (makeCoverMesh). */
   const sparGrow = () => smoothstep(.04, .4, S.sp);
 
   /* 연살 3D — 대나무 살을 둥근 막대(원통)로 세워 종이 뒷면에 붙인다.
@@ -2267,11 +2268,16 @@
         varying vec3 surfaceNormal;
         ${SPAR_GLSL}
         void main() {
-          vec4 color = gl_FrontFacing ? texture2D(frontInk,ink)
-            : mix(texture2D(backInk,vec2(1.-ink.x,ink.y)),vec4(1.),spread);
+          vec4 color = texture2D(frontInk,ink);
           vec3 paper = mix(vec3(1.),color.rgb,color.a);
-          // 펼친 표지 뒷면에는 연살이 붙어 그림자가 진다
-          if (!gl_FrontFacing) paper *= 1. - .16 * shadowOn * sparShadow(ink);
+          if (!gl_FrontFacing) {
+            /* 뒷면 : 뒤 연들처럼 흰 종이 뒷면에 연살이 붙어 있다.
+               접혀 있을 땐 책의 뒤 — 맨 뒷장(뒤표지)의 뒷면이라 뒤표지 그림이
+               거울처럼 아주 옅게 비친다. 펼치면 표지 안쪽이라 비치는 그림이 없다. */
+            vec4 through = texture2D(backInk,ink);
+            paper = mix(vec3(.975,.97,.955), mix(vec3(1.),through.rgb,through.a), .16*(1.-spread));
+            paper *= 1. - .16 * shadowOn * sparShadow(ink);
+          }
           vec3 normal = normalize(surfaceNormal) * (gl_FrontFacing ? 1.0 : -1.0);
           vec3 light = normalize(vec3(.62,-.24,.76));
           float diffuse = max(0.0,dot(normal,light));
@@ -2358,7 +2364,9 @@
       const matrix = new DOMMatrix().rotateAxisAngle(1,0,0,rx)
         .rotateAxisAngle(0,1,0,ry).rotateAxisAngle(0,0,1,rz);
       const rotation = matrix.toFloat32Array();
-      const grow = sparGrow();
+      /* 표지 뒷면의 연살은 접혀 있을 때도 늘 붙어 있다 (책을 뒤집으면 보인다).
+         살 자리는 늘 붙들리고 살 사이 칸만 펄럭인다. */
+      const grow = 1;
       gl.useProgram(program);
       gl.bindBuffer(gl.ARRAY_BUFFER, coverVBO);
       gl.enableVertexAttribArray(uv);
@@ -2387,9 +2395,9 @@
       gl.uniform1f(uniforms.halfThickness, w * .002);
       gl.uniform1f(uniforms.sideWall, 0);
       gl.drawElements(gl.TRIANGLES,surfaceCount,gl.UNSIGNED_SHORT,0);
-      /* 펼친 표지에도 다른 연들처럼 뒷면에 연살이 붙는다.
+      /* 표지에도 다른 연들처럼 뒷면에 연살이 붙는다.
          뒤표지 면(halfThickness)보다 뒤에 붙인다. */
-      if (tubes && grow > .001)
+      if (tubes)
         tubes(u => {
           gl.uniformMatrix4fv(u('rotation'), false, rotation);
           gl.uniform2f(u('size'), w, h);
