@@ -499,8 +499,9 @@ body {
   touch-action: pan-y pinch-zoom;
   align-items: center;
   justify-content: center;
-  padding: 4vh clamp(20px, 5vw, 80px);
-  padding-bottom: calc(4vh + var(--work-controls-space));
+  /* 위아래 여백을 똑같이 둔다 — 아래 스위치 자리만큼 위도 비워야 포스터와 글이
+     화면 위아래 가운데에 선다 (아래만 비우면 그만큼 위로 쏠린다) */
+  padding: calc(4vh + var(--work-controls-space)) clamp(20px, 5vw, 80px);
   background: rgba(16, 32, 54, .52);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
@@ -560,7 +561,7 @@ body {
 /* 눌린 포스터 : 제자리에서 커져 나온다 */
 .work-sheet {
   flex: none;
-  height: min(74vh, 820px, 100dvh - var(--work-controls-space) - 8vh);
+  height: min(74vh, 820px, 100dvh - 2 * var(--work-controls-space) - 8vh);
   width: auto;
   display: block;
   box-shadow: 0 24px 60px rgba(10, 25, 45, .38);
@@ -577,7 +578,9 @@ body {
   min-height: 0;
   max-height: min(74vh, 820px);
   color: #fff;
-  max-width: min(360px, 32vw);        /* 한 줄에 열여덟 자 남짓 */
+  /* 폭을 정해 둔다 — 글이 짧다고 좁아지면 포스터가 옆으로 밀려 작품마다 자리가 달라진다 */
+  flex: none;
+  width: min(360px, 32vw);            /* 한 줄에 열여덟 자 남짓 */
   padding-bottom: clamp(4px, 2vh, 24px);
   opacity: 0;
   transform: translateY(14px);
@@ -714,25 +717,32 @@ body {
 
 @media (max-width: 860px) {
   /* 좁은 화면에서는 글이 포스터 밑에 붙고 화면을 거의 다 쓰므로 배경을 더 눌러 준다 */
+  /* 포스터 + 글 자리를 한 덩어리로 화면 위아래 가운데에 세운다.
+     글 자리는 높이를 정해 두고(이름 한 줄 + 글 네 줄), 넘치면 그 안에서 넘긴다 —
+     글 길이에 따라 덩어리 높이가 달라지면 포스터와 양옆 화살표가 작품마다 오르내린다.
+     위아래 여백은 똑같이 아래 스위치 자리만큼 (위의 닫기 X 도 그 안에 들어간다) */
   .work {
+    --work-pad: calc(max(20px, env(safe-area-inset-top), env(safe-area-inset-bottom)) + 56px);
+    --work-gap: clamp(14px, 2.4dvh, 24px);
+    --work-text-h: 122px;
     background: rgba(14, 28, 48, .86);
-    padding: 3vh 18px calc(3vh + var(--work-controls-space));
+    padding: var(--work-pad) 18px;
   }
   .work-row {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: clamp(14px, 2.4vh, 24px);
+    gap: var(--work-gap);
   }
-  /* 글 내용 서너 줄이 들어갈 자리를 남긴다. 폭은 양옆 화살표(54px씩)를
-     남기고 들어와야 하므로, 그 폭에 맞는 높이(× 1.41)를 넘지 않는다 */
-  .work-sheet { height: min(54vh, 520px, (100vw - 108px) * 1.41, max(80px, 100dvh - var(--work-controls-space) - 115px)); }
+  /* 폭은 양옆 화살표(54px씩)를 남기고 들어와야 하므로, 그 폭에 맞는 높이(× 1.41)를
+     넘지 않는다. 높이는 화면에서 여백·글 자리를 뺀 만큼 */
+  .work-sheet { height: min(520px, (100vw - 108px) * 1.41, max(80px, 100dvh - 2 * var(--work-pad) - var(--work-gap) - var(--work-text-h))); }
   /* 포스터 옆 여백이 좁으므로 화살표를 바짝 붙이고 조금 줄인다 */
   .work-nav { width: 44px; }
   .work-prev { left:  max(2px, env(safe-area-inset-left)); }
   .work-next { right: max(2px, env(safe-area-inset-right)); }
   .work-nav::before { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
-  .work-text { flex: 0 1 auto; max-width: min(100%, 330px); padding-bottom: 0; text-align: center; }
+  .work-text { width: min(100%, 330px); height: var(--work-text-h); max-height: none; padding-bottom: 0; text-align: center; }
   .work-heading { justify-content: center; margin-bottom: .55em; font-size: 14px; }
   .work-lead { font-size: 14.5px; line-height: 1.6; }
 }
@@ -1165,4 +1175,19 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
     transition: none;
   }
   .info-panel:not([inert]), .info-panel.flag-exiting { animation: none; }
+}
+
+/* iOS Safari : 화면이 아래 툴바 뒤까지 이어진다 (100lvh). .sky 는 툴바 위까지(100svh)라
+   그 안에서 가운데에 세우면 화면 가운데보다 위로 쏠려 보인다.
+   설명 패널은 툴바 뒤까지 친 높이(100lvh)의 가운데에 세우되, 아랫단이 툴바 위(100svh)에서
+   16~20px 떨어져 있게 높이를 묶는다 (가운데에서 툴바 위까지의 두 배 - 위아래 여백).
+   모바일은 원래 위아래 56px 씩 비우던 한계(100svh - 112px)도 그대로 지킨다 */
+@supports (-webkit-touch-callout: none) {
+  .info-panel {
+    bottom: calc(100svh - 100lvh);
+    max-height: calc(2 * 100svh - 100lvh - 32px);
+  }
+  @media (max-width: 760px) {
+    .info-panel { max-height: min(100svh - 112px, 2 * 100svh - 100lvh - 40px); }
+  }
 }
