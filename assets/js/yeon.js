@@ -1344,6 +1344,33 @@
   const PEEK = !reduce;
   let peekIn = 0;              // 포스터가 다 받아진 뒤 0 → 1 로 천천히 나온다
   let carGrab = null;          // 손에 잡힌 뒤 연 (맨 앞 연의 S.grab 에 해당)
+
+  /* 바람에 들썩이는 책 — 접혀 있는 첫 화면에서 '안에 더 있다' 를 알려 준다.
+     몇 초마다 돌풍이 아래에서 한 번 받쳐, 책이 살짝 떠오르며 위가 뒤로
+     젖혀지고 표지 천과 띠가 세게 펄럭인다. 뒤 포스터들의 부채는 앞장부터
+     한 장씩 늦게 차르르 벌어졌다가 탄력 있게 다시 접힌다.
+     한 번 펼쳐 보면 이 페이지에서는 더 들썩이지 않는다.
+     PC 에서 커서를 올리면 부채가 반쯤 벌어진 채로 머문다 (들여다보는 느낌).
+       first : 포스터가 다 나오고 첫 들썩임까지 (초)
+       every·spread : 들썩임 사이 (초) — every ~ every + spread 사이에서 바람처럼 들쭉날쭉
+       rise·fall : 떠오르는 시간 · 가라앉는 시간 (초)
+       step : 뒤 장이 한 장씩 늦게 펴지는 몫 (초)
+       fan·fanStep : 부채가 더 벌어지는 각 (도) — 뒤 장일수록 fanStep 씩 더
+       lift : 떠오르는 높이 (연 폭 대비), tip : 위가 뒤로 젖혀지는 각 (도)
+       gust : 바람에 더하는 몫 — 천과 띠가 같이 세게 펄럭인다
+       hover : 커서가 올라가 있을 때 벌어진 정도 (0 ~ 1) */
+  const STIR = { first: 1.5, every: 4.5, spread: 1.5, rise: .4, fall: 1.2, step: .05,
+                 fan: 8, fanStep: 1.2, lift: .03, tip: 4.5, gust: .6, hover: .5 };
+  const canHover = window.matchMedia('(hover: hover)').matches;
+  let stirAt = -1e9, stirNext = -1, stirOff = !PEEK, stirHover = 0, stirNow = 0;
+  // 들썩임의 세기 (0 ~ 1) : t 초 전에 돌풍이 받쳤다. 가라앉을 땐 살짝 되튄다
+  const stirCurve = t => {
+    if (t <= 0) return 0;
+    if (t < STIR.rise) { const p = 1 - t / STIR.rise; return 1 - p * p * p; }
+    const u = (t - STIR.rise) / STIR.fall;
+    if (u >= 1) return 0;
+    return (1 - u) * (1 - u) * (1 + 2 * u) - .08 * Math.sin(Math.PI * u) * u;
+  };
   let pickRect = null;         // 커서가 올라간 뒤 연의 화면 영역 (기울 쪽을 정한다)
 
   /* 한 줄로 이어진 연 ---------------------------------------------
@@ -1547,71 +1574,6 @@
   /* 펼치기 / 접기 */
   const SPAN = CAR.open + CAR.stagger * (cars.length - 1);
   const easeOut = p => 1 - Math.pow(1 - p, 3);
-  /* 연줄과 얼레 — 접혀 있는 첫 화면에서 '이 책을 날리면 된다' 를 알려 준다.
-     책 아래 매듭(.kite-knot)에서 왼쪽 아래 얼레까지 연줄이 처져 바람에
-     흔들린다. 책이 흘러다니며 줄이 늘고 줄 때마다 얼레가 그만큼 풀리고
-     감긴다. 얼레를 누르면(당기면) 얼레가 휙 풀리며 책이 펼쳐진다.
-     펼쳐져 있는 동안엔 줄도 얼레도 걷어 둔다.
-     매듭 자리는 프레임 첫머리에 읽는다 — 앞 프레임이 이미 그려진 뒤라
-     스타일을 다시 계산하게 만들지 않는다.
-       thread : 감긴 실의 반지름, top : 실이 풀려 나가는 자리 (얼레 그림 좌표)
-       show·hide : 줄이 나타나고 걷히는 시간(초), delay : 처음 나타나기까지(초)
-       kick : 당겼을 때 얼레가 풀리는 빠르기 (도/초) */
-  const reel = document.getElementById('reel');
-  const kiteLine = document.getElementById('kiteLine');
-  const linePath = kiteLine && kiteLine.querySelector('path');
-  const knot = kite.querySelector('.kite-knot');
-  const reelWheel = reel && reel.querySelector('.reel-wheel');
-  const reelArt = reel && reel.querySelector('svg');
-  const REEL = { thread: 14, top: 18, w: 64, h: 80, show: .35, hide: .08, delay: .6, kick: 1100 };
-  let lineShown = 0, reelAngle = 0, reelLen = -1, reelSpin = 0, reelAway = null;
-  let reelFrom = null, skyAt = null;
-  const flyReel = () => {
-    reelSpin = REEL.kick;
-    if (reel) reel.classList.add('flown');           // 한 번 날려 봤으면 문구는 걷는다
-  };
-  const drawKiteLine = (T, dt) => {
-    if (!reel || !linePath || !knot) return;
-    const want = !S.open && S.sp <= 0 && T > REEL.delay;
-    lineShown += ((want ? 1 : 0) - lineShown) * (1 - Math.exp(-dt / (want ? REEL.show : REEL.hide)));
-    if (reelAway !== !want) {
-      reelAway = !want;
-      reel.classList.toggle('away', reelAway);
-      reel.tabIndex = reelAway ? -1 : 0;
-    }
-    if (!want && lineShown < .005) {
-      if (kiteLine.style.opacity !== '0') kiteLine.style.opacity = '0';
-      reelLen = -1;
-      return;
-    }
-    if (!skyAt) {
-      const a = reelArt.getBoundingClientRect(), b = sky.getBoundingClientRect();
-      reelFrom = [a.left + a.width * .5, a.top + a.height * REEL.top / REEL.h, a.width * REEL.thread / REEL.w];
-      skyAt = [b.left, b.top];
-    }
-    const k = knot.getBoundingClientRect();
-    const x0 = reelFrom[0] - skyAt[0], y0 = reelFrom[1] - skyAt[1];
-    const x1 = k.left - skyAt[0], y1 = k.top - skyAt[1];
-    const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1;
-    // 줄은 땅 쪽으로 처진다. 바람이 세면 팽팽해지고, 바람결에 살짝 출렁인다
-    let nx = -dy / len, ny = dx / len;
-    if (ny < 0) { nx = -nx; ny = -ny; }
-    const sway = reduce ? 0 : Math.sin(T * .9) * .6 + Math.sin(T * 2.3 + 1) * .4;
-    const sag = len * (.06 + .02 * sway) / (.8 + .2 * windGain);
-    const cx = (x0 + x1) / 2 + nx * sag + CFG.windDir * windGain * len * .012 * sway;
-    const cy = (y0 + y1) / 2 + ny * sag;
-    linePath.setAttribute('d', `M${x0.toFixed(1)},${y0.toFixed(1)}Q${cx.toFixed(1)},${cy.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`);
-    kiteLine.style.opacity = lineShown.toFixed(3);
-    // 줄이 늘고 준 만큼 얼레가 풀리고 감긴다 (당기면 휙 풀린다)
-    if (reelLen >= 0) reelAngle += (len - reelLen) / reelFrom[2] * 180 / Math.PI;
-    reelLen = len;
-    reelAngle = (reelAngle + reelSpin * dt) % 360;
-    reelSpin *= Math.exp(-dt * 2.2);
-    reelWheel.style.transform = `rotate(${reelAngle.toFixed(1)}deg)`;
-  };
-  if (reel) reel.addEventListener('click', () => { if (!S.open) toggleTrain(); });
-  window.addEventListener('resize', () => { skyAt = null; });
-
   let hintTimer = 0;
   let zoom = 1, targetZoom = 1, cameraDepth = 0;
 
@@ -1622,7 +1584,7 @@
     pageMode.hidden = !S.open;
     if (!S.open) pageModeStatus.textContent = '';
     if (S.open) {
-      flyReel();
+      stirOff = true;                                 // 한 번 펼쳐 봤으면 더 들썩이지 않는다
       if (menu.querySelector('[aria-expanded="true"]')) selectMenu(null);
       loadPosters();
       train.classList.add('live');                  // 이때만 포스터를 레이어로
@@ -2125,7 +2087,10 @@
         const side = i % 2 ? -1 : 1;
         const open = CAR.fanBase + CAR.fanStep * (i >> 1);
         const breathe = gRoll * .75 + fbm(T * .3 + c.seed, 90 + i) * .45;
-        fan = (side * open + breathe * CAR.fanSway * (.7 + .6 * gustLevel))
+        // 들썩일 때 (STIR) — 앞장부터 한 장씩 늦게 더 벌어진다
+        const stir = Math.max(stirCurve(T - stirAt - STIR.step * (i + 1)), stirHover);
+        fan = (side * (open + (STIR.fan + STIR.fanStep * (i >> 1)) * stir)
+               + breathe * CAR.fanSway * (.7 + .6 * gustLevel))
             * (1 - spread) * peekIn;
       }
       const scaleY = scale * blend(1.417 / 1.41033, 1);
@@ -3252,7 +3217,6 @@
     const dt = clamp((now - (last || now)) / 1000, 0.001, 0.05);
     last = now;
     const T = now / 1000;
-    drawKiteLine(T, dt);                            // 앞 프레임이 그려진 자리를 먼저 읽는다
     if (zoom !== targetZoom) {
       zoom += (targetZoom - zoom) * (reduce ? 1 : 1 - Math.exp(-dt * 12));
       if (Math.abs(targetZoom - zoom) < .001) zoom = targetZoom;
@@ -3292,6 +3256,18 @@
     windGain += (windWant - windGain) * (1 - Math.exp(-dt / 2.5));
 
     const [g1, g2] = gustAt(T);   // 줄연 칸들도 같은 돌풍을 늦게 받아 쓴다
+
+    /* 바람에 들썩이는 책 (STIR) — 접혀 가만히 있고 포스터가 다 나와 있을 때만.
+       잡고 있거나 메뉴·설명창이 떠 있으면 다음 차례로 미룬다. */
+    if (!stirOff && !S.open && S.sp <= 0 && peekIn > .9) {
+      if (stirNext < 0) stirNext = T + STIR.first;
+      else if (T >= stirNext && !S.grab && !carGrab
+               && !menu.querySelector('[aria-expanded="true"]')) {
+        stirAt = T;
+        stirNext = T + STIR.every + Math.random() * STIR.spread;
+      }
+    }
+    stirNow = stirCurve(T - stirAt) * (1 - S.sp);
     for (const animate of fabricPanels) animate(T, g1);
     /* 펼치면 연의 비행 움직임을 많이 줄인다 — 다만 바람이 불면
        그만큼은 남겨 둔다. 다 펼친 채 돌처럼 굳어 있으면 어색하고,
@@ -3306,7 +3282,7 @@
 
     const wind = reduce ? 0.45
                : Math.max(0.22, (0.62 + 0.3 * fbm(T * 0.1, 11)
-                                 + CFG.gustWind * g1) * windGain);
+                                 + CFG.gustWind * g1) * windGain) + STIR.gust * stirNow;
     clothClock += dt * (0.7 + 0.5 * Math.min(wind, 2.4));
 
     /* 1. 연이 흘러다니는 궤적 — 느린 잡음.
@@ -3385,7 +3361,7 @@
     S.jRoll  = smooth(S.jRoll,  (g2 * 0.66 + g1 * 0.34) * CFG.gustRoll  * calm, ge, dt, 'jr');
     S.jPitch = smooth(S.jPitch, (g1 * 0.58 + g2 * 0.42) * CFG.gustPitch * calm, ge, dt, 'jp');
 
-    let rx = S.rotX * flightMotion + S.jPitch;
+    let rx = S.rotX * flightMotion + S.jPitch + STIR.tip * stirNow;   // 들썩이면 위가 뒤로 젖혀진다
     // 모바일 사선 줄에서는 표지도 다른 연들처럼 오른쪽이 뒤로 가게 돌려 선다
     let ry = S.rotY + sway * flightMotion + S.jYaw + (lineMode() ? LINE.yaw * S.sp : 0);
     let rz = S.rotZ * flightMotion + S.jRoll;
@@ -3393,6 +3369,9 @@
     /* 5. 호버 */
     hitTest();
     S.scale = smooth(S.scale, (S.hover || S.grab) ? CFG.hoverScale : 1, 0.2, dt, 'sc');
+    // PC : 커서가 올라가 있으면 부채가 반쯤 벌어진 채로 머문다 (STIR.hover)
+    stirHover = smooth(stirHover, canHover && S.hover && !S.grab && !S.open && S.sp <= 0
+                                  ? STIR.hover : 0, .3, dt, 'stirh');
 
     /* 5-b. 커서가 올라가면 만지는 쪽이 눌리듯 기운다.
             연 한가운데를 0, 가장자리를 ±1 로 보고 그만큼 기울이고 끌어당긴다. */
@@ -3483,7 +3462,8 @@
                   0.32, dt, 'ccy');
     /* 줄을 따라 run 칸만큼 앞으로 나온다. 표지를 옮기면 뒤 연들은 표지에서
        한 칸씩 이어지므로 줄 전체가 같이 다가온다 (카메라가 줄을 타는 것과 같다) */
-    const hx = S.x + S.jx + S.cx - run * stepX, hy = S.y + S.jy + S.cy - run * stepY;
+    const hx = S.x + S.jx + S.cx - run * stepX,
+          hy = S.y + S.jy + S.cy - run * stepY - STIR.lift * kwPx * stirNow;   // 들썩이면 살짝 떠오른다
 
     const coverDepth = S.z + cameraDepth + (line ? run * zStep : 0);
 
@@ -3714,7 +3694,7 @@
 
   sky.addEventListener('pointerdown', e => {
     if (!e.isPrimary || e.button !== 0 || S.grab || carGrab || mobileSwipe) return;
-    if (openIdx >= 0 || e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .reel')) return;
+    if (openIdx >= 0 || e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode')) return;
     if (menuToggle.getAttribute('aria-expanded') === 'true') return;
     if (lineMode() && S.open) {
       runVel = 0;                                   // 미끄러지던 줄은 손이 닿으면 멎는다
@@ -3838,6 +3818,7 @@
   window.__yeon = { S, CFG, CAR, ptr, ropes, PR, cars, calibrate, toCloth, tailHit,
                     turn(d) { S.vRotY = d; },
                     toggle() { toggleTrain(); },
+                    stir() { stirAt = performance.now() / 1000; },
                     carAt, openWork, closeWork, sheets, drawSheet, BEND,
                     get openIdx() { return openIdx; },
                     get step() { return [stepX, stepY, zHead, zStep, tiltCap]; } };
