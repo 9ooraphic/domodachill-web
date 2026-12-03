@@ -896,6 +896,25 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
 .train.has-mesh .train-mesh { display: block; }
 .train.has-mesh .car .sheet { visibility: hidden; }
 
+/* 뒤표지 칸은 그림이 뒤쪽을 보고 서 있다 (yeon.js 의 rotateY(180deg)).
+   WebGL 이 없을 때 쓰는 <img> 는 뒤에서 보면 그림이 거울처럼 비치므로
+   그림은 앞면에서만 보이게 하고, 뒤쪽엔 흰 종이 면을 따로 붙인다. */
+.car--back .sheet {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.car--back::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #f9f8f4;
+  transform: rotateY(180deg);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.train:not(.live) .car--back::before,
+.train.has-mesh .car--back::before { visibility: hidden; }
+
 .menu-toggle { display: none; }
 
 @media (max-width: 760px) {

@@ -826,6 +826,7 @@
                    gx: 0, gy: 0, spinIn: 0, vIn: 0, out: 0 };
 
     if (bare) {
+      el.classList.add('car--back');
       train.appendChild(el);
       return { el, img, ribs: [], bare: true, x: 0, y: 0, z: 0, rotZ: 0,
                hov: 1, fx: 0, fy: 0, seed: i * 7.31, ...hand };
@@ -1557,6 +1558,10 @@
         `rotateZ(${blend(rz, c.rotZ)}deg) translateZ(${-(1 - spread) * (i + 1) * .15}px) ` +
         (outX || outY ? `translate(${outX}px, ${outY}px) ` : '') +
         (fan ? `translateY(${pivot}px) rotate(${fan}deg) translateY(${-pivot}px) ` : '') +
+        /* 뒤표지는 책의 뒷면이라 그림이 뒤쪽을 보고 선다. 줄에서는 종이
+           뒷면(흰 면)이 보이고, 손으로 돌리면 뒤표지 그림이 나온다.
+           접혀 있을 때도 같은 방향이라 펼치는 동안 따로 뒤집히지 않는다. */
+        (c.bare ? 'rotateY(180deg) ' : '') +
         `scale(${scale}, ${scaleY})`;
       // 투명도는 쓰지 않는다. 포스터는 맨 앞 연 뒤에 포개져 있다가
       // 그대로 날아 나오고, 접으면 그대로 뒤로 빨려 들어간다.
