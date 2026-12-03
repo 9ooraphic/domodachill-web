@@ -894,7 +894,9 @@ body {
 
 /* 돌리는 방향 화살표 : 얼레 둘레 양옆에 둥근 화살표 두 개.
    오른쪽은 시계 방향(실 풀기), 왼쪽은 반시계 방향(실 감기). 테두리를 잡고 돌린다.
-   번갈아 짙어지며 돌려 보라고 알린다. 한 번 돌려 봤으면 옅게, 펼쳐지면 걷는다 */
+   처음 펼쳐 보기 전까지, 지금 돌릴 수 있는 쪽 하나만 뜬다 — yeon.js 가 data-turn 에
+   out(감겨 있다 → 풀기) · in(다 풀었다 → 감기) 을 준다. 숨 쉬듯 짙어졌다 옅어진다.
+   나타나고 사라지는 건 stroke-opacity, 숨 쉬는 건 opacity 로 따로 움직인다 */
 .reel-turn {
   position: absolute;
   inset: 0;
@@ -908,23 +910,22 @@ body {
   stroke-linecap: round;
   stroke-linejoin: round;
   filter: drop-shadow(0 1px 3px rgb(24 34 54 / .35));
-  transition: opacity 500ms ease;
 }
-.reel-turn-cw,
-.reel-turn-ccw { animation: reel-turn 3.2s ease-in-out infinite; }
-.reel-turn-ccw { animation-delay: -1.6s; }
+.reel-turn path {
+  stroke-opacity: 0;
+  transition: stroke-opacity 500ms ease;
+  animation: reel-turn 2.6s ease-in-out infinite;
+}
 @keyframes reel-turn {
-  0%, 100% { opacity: .35; }
-  50%      { opacity: .95; }
+  0%, 100% { opacity: .45; }
+  50%      { opacity: 1; }
 }
-.reel.turned .reel-turn { opacity: .55; }
-.reel.invite .reel-turn { opacity: .3; }        /* 손가락이 나오면 화살표는 물러난다 */
-.reel.cranking .reel-turn { opacity: .9; }
-.reel.open .reel-turn { opacity: 0; }
+.reel[data-turn="out"] .reel-turn-cw,
+.reel[data-turn="in"] .reel-turn-ccw { stroke-opacity: 1; }
 
-/* 펼치기 유도 : 손가락이 얼레 가운데를 톡톡 두 번 누르고 쉰다. 누를 때마다 물결이
-   얼레 테두리까지 퍼진다. yeon.js 가 .invite 를 붙였을 때만 (한 번도 펼쳐 보지 않았고
-   잠깐 가만히 있을 때). 좌표는 얼레 가운데 = 0,0 */
+/* 눌러 보라는 알림 : 얼레가 숨 쉬듯 커졌다 작아질 때(--pulse) 커지기 시작할 때마다
+   가운데에서 동그란 물결이 하나 퍼져 테두리 너머로 사라진다. 박자(--beat, --beat-at)는
+   yeon.js 가 얼레의 숨과 맞춰 준다. yeon.js 가 .invite 를 붙였을 때만. 좌표는 얼레 가운데 = 0,0 */
 .reel-tap {
   position: absolute;
   inset: 0;
@@ -933,47 +934,35 @@ body {
   overflow: visible;
   pointer-events: none;
   opacity: 0;
-  filter: drop-shadow(0 2px 4px rgb(20 30 60 / .3));
+  filter: drop-shadow(0 0 1.5px rgb(20 30 60 / .55));   /* 밝은 실패 위에서도 보이게 */
   transition: opacity 400ms ease;
 }
 .reel.invite .reel-tap { opacity: 1; }
-.reel-tap-edge { fill: none; stroke: rgb(24 34 54 / .5); stroke-width: 2.4; stroke-linejoin: round; }
-.reel-tap-fill { fill: #fff; }
-.reel-tap-hand,
-.reel-tap-ring { transform-box: view-box; transform-origin: 0 0; }
-.reel-tap-hand { transform: translate(7px, 10px); }
 .reel-tap-ring {
   fill: none;
   stroke: #fff;
-  stroke-width: 1.6;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
   opacity: 0;
+  transform-box: view-box;
+  transform-origin: 0 0;
 }
-.reel.invite .reel-tap-hand { animation: reel-tap-hand 2.6s ease-in-out infinite; }
-.reel.invite .reel-tap-ring { animation: reel-tap-ring 2.6s ease-out infinite; }
-.reel.invite .reel-tap-ring + .reel-tap-ring { animation-delay: .47s; }
-@keyframes reel-tap-hand {
-  0%, 100% { transform: translate(7px, 10px); }
-  10%      { transform: translate(1px, 2px) scale(.9); }
-  18%      { transform: translate(5px, 7.5px); }
-  28%      { transform: translate(1px, 2px) scale(.9); }
-  38%      { transform: translate(7px, 10px); }
-}
+.reel.invite .reel-tap-ring { animation: reel-tap-ring 1.25s ease-out var(--beat-at, 0s) infinite; }
+/* 실패 둘레(반지름 17)에서 나와 테두리(30)를 지나 바깥 하늘(47)에서 사라진다 */
 @keyframes reel-tap-ring {
-  0%, 9%   { transform: scale(.4); opacity: 0; }
-  10%      { transform: scale(.5); opacity: .95; }
-  46%      { transform: scale(3.4); opacity: 0; }
-  100%     { transform: scale(3.4); opacity: 0; }
+  0%   { transform: scale(1.6); opacity: 0; }
+  6%   { transform: scale(1.9); opacity: 1; }
+  45%  { opacity: .75; }
+  80%  { transform: scale(5.2); opacity: 0; }
+  100% { transform: scale(5.2); opacity: 0; }
 }
 /* 넓은 화면에선 메뉴 글씨(22px)에 맞춰 조금 키운다 */
 @media (min-width: 761px) {
   .reel { --reel-c: 140px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reel-turn-cw,
-  .reel-turn-ccw { animation: none; opacity: .8; }
-  .reel.invite .reel-tap-hand,
-  .reel.invite .reel-tap-ring { animation: none; }
+  .reel-turn path { animation: none; opacity: .8; }
+  .reel.invite .reel-tap-ring { animation: none; opacity: .8; transform: scale(3.8); }
 }
 /* 메뉴나 설명창이 떠 있을 때는 걷어 둔다 */
 .sky:has(.menu-toggle[aria-expanded="true"], .info-panel:not([inert]), .work[open]) > :is(.reel, .kite-line) {
