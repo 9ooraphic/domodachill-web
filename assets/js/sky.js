@@ -436,7 +436,10 @@
   /* ------------------------------------------------------------------ */
 
   let lastColors = null;
-  let edgeTop = null, edgeBot = null, edgeKey = '';
+  let edgeBot = null, edgeKey = '';
+  /* 아래 띠는 iOS Safari 만 읽는다. 다른 브라우저에서는 붙이지 않는다
+     (-webkit-touch-callout 은 iOS WebKit 에만 있다) */
+  const touchSafari = !!(window.CSS && CSS.supports && CSS.supports('-webkit-touch-callout', 'none'));
 
   const rgbOf = s => (String(s).match(/[\d.]+/g) || []).map(Number);
   const rgbCss = v => 'rgb(' + v.map(x => Math.round(Math.max(0, Math.min(255, x)))).join(' ') + ')';
@@ -486,7 +489,7 @@
       bot = cover(bot, d, d[3]);
     }
     const t = rgbCss(top), b = rgbCss(bot);
-    if (t + b === edgeKey && edgeTop && edgeTop.isConnected) return;
+    if (t + b === edgeKey && (!touchSafari || (edgeBot && edgeBot.isConnected))) return;
     edgeKey = t + b;
 
     /* 맥 Safari 탭 막대, iOS 18 이하 Safari 상태바, 안드로이드 Chrome 주소창은
@@ -499,12 +502,15 @@
     }
     theme.content = '#' + top.map(x => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, '0')).join('');
 
-    const nt = makeEdge('top'), nb = makeEdge('bottom');
-    nt.style.backgroundColor = t;
+    /* 위끝에는 띠를 두지 않는다 — 화면 위 4px 를 덮어 연·포스터 머리가
+       잘려 보였다. 대신 페이지 바탕색을 하늘 맨 위 색으로 맞춘다.
+       위에 붙은 고정 요소가 없으면 iOS 26 Safari 는 이 바탕색으로 상태바를 칠한다 */
+    root.style.backgroundColor = t;
+
+    if (!touchSafari) return;
+    const nb = makeEdge('bottom');
     nb.style.backgroundColor = b;
-    if (edgeTop) edgeTop.replaceWith(nt); else document.body.append(nt);
     if (edgeBot) edgeBot.replaceWith(nb); else document.body.append(nb);
-    edgeTop = nt;
     edgeBot = nb;
   }
 

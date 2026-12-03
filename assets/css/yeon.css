@@ -35,7 +35,8 @@
 
 html, body { height: 100%; margin: 0; }
 
-/* 캔버스 색 = 하늘 맨 위 색. 아래 .safari-edge 가 아직 없을 때의 대비용 */
+/* 캔버스 색 = 하늘 맨 위 색. sky.js 가 지금 하늘 맨 위 색(덮인 막 포함)으로 바꾼다.
+   iOS 26 Safari 상태바도 이 색을 따른다 */
 html { background: var(--sky-1); }
 
 body {
@@ -205,7 +206,7 @@ body {
 /* 하늘 배경 : 시간에 따라 바뀌는 그라디언트 (색은 sky.js 가 넣는다) */
 .sky-bg {
   /* 보이는 화면에 딱 맞춰 고정 — 위끝은 --sky-1, 아래끝은 --sky-3 이 되어야
-     iOS Safari 막대 색(.safari-edge)과 이음매 없이 맞는다 */
+     브라우저 막대 색(theme-color, 바탕색, .safari-edge)과 이음매 없이 맞는다 */
   position: fixed;
   inset: 0;
   z-index: 0;
@@ -215,9 +216,10 @@ body {
               var(--sky-1) 0%, var(--sky-2) 52%, var(--sky-3) 100%);
 }
 
-/* iOS Safari 상태바·주소창 둘레 색을 정해 주는 얇은 띠 (sky.js 가 붙이고 칠한다).
+/* iOS Safari 주소창 둘레 색을 정해 주는 얇은 띠 (sky.js 가 iOS 에서만 붙이고 칠한다).
    화면 밖으로 8px 빠져 4px 만 걸치고, 그 자리 하늘과 같은 색이라 안 보인다.
-   Safari 는 화면 끝 3~4px 안, 가로 80% 이상인 fixed 요소의 background-color 를 읽는다 */
+   Safari 는 화면 끝 3~4px 안, 가로 80% 이상인 fixed 요소의 background-color 를 읽는다.
+   위끝에는 두지 않는다 — 연·포스터 머리를 4px 덮어 틈처럼 보였다 */
 .safari-edge {
   position: fixed;
   left: 0;
@@ -225,7 +227,6 @@ body {
   height: 12px;
   z-index: 50;
 }
-.safari-edge--top    { top: -8px; }
 .safari-edge--bottom { bottom: -8px; }
 
 /* 해가 뜨고 지는 쪽 아래가 따뜻하게 물드는 빛.
