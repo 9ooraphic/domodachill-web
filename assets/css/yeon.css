@@ -872,6 +872,9 @@ body {
   transition: opacity 600ms ease, visibility 0s;
 }
 .reel.held { cursor: grabbing; }
+/* 실을 다 풀면 숨 쉬듯 커졌다 작아진다 (--pulse 는 yeon.js 가 매 프레임 준다).
+   transform 은 장면과 함께 밀려나는 데 쓰니 크기는 안쪽에서 따로 키운다 */
+.reel > * { scale: var(--pulse, 1); }
 .reel.away {
   opacity: 0;
   visibility: hidden;
@@ -890,7 +893,7 @@ body {
 }
 
 /* 돌리는 방향 화살표 : 얼레 둘레 양옆에 둥근 화살표 두 개.
-   오른쪽은 시계 방향(실 풀기), 왼쪽은 반시계 방향(실 감기).
+   오른쪽은 시계 방향(실 풀기), 왼쪽은 반시계 방향(실 감기). 테두리를 잡고 돌린다.
    번갈아 짙어지며 돌려 보라고 알린다. 한 번 돌려 봤으면 옅게, 펼쳐지면 걷는다 */
 .reel-turn {
   position: absolute;
@@ -915,7 +918,7 @@ body {
   50%      { opacity: .95; }
 }
 .reel.turned .reel-turn { opacity: .55; }
-.reel.held .reel-turn { opacity: .9; }
+.reel.cranking .reel-turn { opacity: .9; }
 .reel.open .reel-turn { opacity: 0; }
 /* 넓은 화면에선 메뉴 글씨(22px)에 맞춰 조금 키운다 */
 @media (min-width: 761px) {
