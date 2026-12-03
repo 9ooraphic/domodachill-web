@@ -766,7 +766,7 @@ body {
 }
 
 @media (max-width: 760px) {
-  :root { --kw: min(23.5vh, 47vw, 235px); }
+  :root { --kw: min(26.5vh, 53vw, 265px); }
 }
 
 /* 메뉴 설명 — 오른쪽 가장자리를 고정한 흰 천 */
