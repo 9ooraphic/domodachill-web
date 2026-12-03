@@ -905,6 +905,10 @@
                앞장선 가장자리가 공기에 밀려 뒤로 젖혀지고, 돌아선 얼굴에
                바람이 안겨 천이 뒤로 불룩해진다 (CLOTH 의 push) */
   const MOTION = { still: .2, full: 2.4, ease: .18, boost: .45, fret: .25, speed: 1.5, lean: 20 };
+  /* 사선 줄을 스크롤하는 동안엔 연이 화면에서 빨리 지나가도 손으로 끈 게
+     아니므로 공기 저항(끌림·기울기·띠 날림)을 조금만 받는다 (0 ~ 1). */
+  const SCROLL_CALM = .25;
+  let motionCalm = 1;
   const motionNew = () => ({ px: 0, py: 0, t: -1e9, vx: 0, vy: 0, x: 0, y: 0, s: 0, ph: 0,
                              yaw: 0, pitch: 0 });
   const trackMotion = (m, x, y, rotDeg, width, now, dt) => {
@@ -919,13 +923,14 @@
     const a = rotDeg * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
     const lx = (c * m.vx + sn * m.vy) / width, ly = (c * m.vy - sn * m.vx) / width;
     const speed = Math.hypot(lx, ly);
-    m.s = smoothstep(MOTION.still, MOTION.full, speed);
+    m.s = smoothstep(MOTION.still, MOTION.full, speed) * motionCalm;
     if (speed > 1e-6) { m.x = -lx / speed; m.y = -ly / speed; }
     m.ph += dt * 3 * MOTION.speed * m.s;
     /* 화면에서 움직이는 쪽으로 얼굴을 돌린다 — 오른쪽으로 끌면 오른쪽 가장자리가,
        위로 끌면 위 가장자리가 공기에 밀려 뒤로 젖혀진다. 빠를수록 더 돌지만
        끝없이 돌지는 않는다. 느린 흐름(still 아래)에서는 돌지 않는다. */
-    const sx = m.vx / width, sy = m.vy / width, on = smoothstep(MOTION.still, MOTION.still * 3, speed);
+    const sx = m.vx / width, sy = m.vy / width,
+          on = smoothstep(MOTION.still, MOTION.still * 3, speed) * motionCalm;
     m.yaw = on * MOTION.lean * sx / (1.2 + Math.abs(sx));
     m.pitch = -on * MOTION.lean * sy / (1.2 + Math.abs(sy));
     return m;
@@ -3201,6 +3206,10 @@
     }
     runShown = smooth(runShown, runTarget, 0.16, dt, 'run');
     const run = runShown * S.sp;               // 접히는 동안은 줄과 함께 제자리로
+    // 스크롤로 줄이 흘러가는 중이면 공기 저항을 줄인다 (천천히 바뀐다)
+    const scrolling = lineMode() && !S.grab && !carGrab
+                    && (Math.abs(runTarget - runShown) > .02 || Math.abs(runVel) > .05);
+    motionCalm += ((scrolling ? SCROLL_CALM : 1) - motionCalm) * (1 - Math.exp(-dt / .25));
 
     /* 펼쳐진 정도를 css 에 넘긴다. 꼬리가 나타나는 것, 책 두께가 걷히는 것,
        연이 가운데에서 위로 올라가는 것이 전부 여기에 매달려 있다 */
