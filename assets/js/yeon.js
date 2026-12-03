@@ -847,9 +847,13 @@
        살 사이 칸은 바람을 받아 뒤로 부푼다 (billow).
        펄럭이는 가장자리는 옆으로도 오므라들었다 풀렸다 한다 (shift) —
        정면에서 봐도 천의 윤곽이 흔들려 보이도록.
-     ph 는 천의 시계(clothClock) * 3 + 연마다 다른 seed. */
-  const CLOTH = { reach: 1.2, billow: .55, chop: .3, snap: .4 };
-  const clothWave = (u, v, ph, gust, aspect) => {
+       연을 잡고 끌면(drag) 살에 매달린 천이 움직임 반대쪽으로 끌리고(trail),
+       끌려가는 쪽 끝으로 갈수록 세지는 물결이 앞에서 뒤로 훑고 지나간다 (wake).
+       drag = { x, y : 천이 끌리는 쪽 (연에 붙은 좌표, 단위 벡터), s : 세기 0 ~ 1 }
+     ph 는 천의 시계(clothClock) * 3 + 연마다 다른 seed (+ 끌 때 더 빨리 가는 몫). */
+  const CLOTH = { reach: 1.2, billow: .55, chop: .3, snap: .4, trail: .5 };
+  const NO_DRAG = { x: 0, y: 0, s: 0 };
+  const clothWave = (u, v, ph, gust, aspect, drag = NO_DRAG) => {
     const px = u - .5, py = (v - .5) * aspect, ax = .5 - SPAR.rod * 1.3;
     const dx = Math.abs(px);
     const dt = Math.abs(arcDist(px, py, 0, -.5 * aspect, ax, SPAR.top * aspect));
@@ -863,20 +867,52 @@
     const chop = Math.sin(dx * 15 - v * 5 - ph * 1.8 + side * 2.3);
     const snap = Math.sin(dx * 26 + v * 10 - ph * 3.1) * (.55 + .45 * Math.sin(ph * .53 + v * 2.7 + side));
     const breathe = .7 + .3 * Math.sin(ph * .41 + v * 2 + side * .6);
+    // 끌려가는 천 — 끌려가는 쪽(along)으로 갈수록 세게, 앞에서 뒤로 훑는 물결
+    const along = px * drag.x + py * drag.y;
+    const tail = smoothstep(-.7, .7, along);
+    const wake = drag.s * (.3 + .7 * tail) * Math.sin(along * 10 - ph * 2.2);
+    const trail = drag.s * CLOTH.trail * (.3 + .7 * tail);
     const flap = (.6 + .5 * outer) * (Math.sin(swell) + CLOTH.chop * (.6 + .9 * gust) * chop)
-               + CLOTH.snap * gust * outer * snap;
+               + CLOTH.snap * gust * outer * snap + wake;
     // 앞으로(+) 나올 땐 살 바로 옆부터, 살 쪽 뒤로(-) 젖혀질 땐 살을 비켜서부터
     const lean = reach * flap - CLOTH.billow * breathe;
     return {
       depth: lean * (lean > 0 ? free : back),
-      rise:  hang * (.3 + .7 * outer) * (.2 * Math.sin(swell + .85) + .05 * gust * snap),
-      shift: side * hang * outer * (.22 * Math.sin(swell + 1.7) - .06)
+      rise:  hang * ((.3 + .7 * outer) * (.2 * Math.sin(swell + .85) + .05 * gust * snap) + drag.y * trail),
+      shift: hang * (side * outer * (.22 * Math.sin(swell + 1.7) - .06) + drag.x * trail)
     };
   };
   // 포스터 천의 결 (px) — 메시 셰이더의 wave() 와 같은 식
-  const pageWave = (u, v, ph, amp, gust, aspect) => {
-    const c = clothWave(u, v, ph, gust, aspect);
+  const pageWave = (u, v, ph, amp, gust, aspect, drag) => {
+    const c = clothWave(u, v, ph, gust, aspect, drag);
     return { depth: amp * c.depth, rise: amp * c.rise };
+  };
+  /* 잡고 끌면 천이 끌리며 펄럭인다. 연마다 화면에서 얼마나 빨리 움직였는지
+     재서(연 폭 / 초) 부드럽게 거르고, 연에 붙은 좌표로 돌려 천의 결(drag)에 넘긴다.
+     꼭짓점은 늘지 않고 셰이더에 값 몇 개만 더 넘기므로 거의 무겁지 않다.
+       still : 이보다 느린 흐름(바람에 흔들리는 정도)은 무시 (연 폭 / 초)
+       full  : 이만큼 빠르면 다 받는다 (연 폭 / 초)
+       ease  : 속도를 거르는 시간(초) — 놓아도 천이 잠깐 더 펄럭이다 잦아든다
+       boost : 다 받았을 때 결의 세기(power)에 더하는 몫
+       speed : 다 받았을 때 천의 시계가 더 빨리 가는 몫 */
+  const MOTION = { still: .2, full: 2.4, ease: .18, boost: 1.15, speed: 1.5 };
+  const motionNew = () => ({ px: 0, py: 0, t: -1e9, vx: 0, vy: 0, x: 0, y: 0, s: 0, ph: 0 });
+  const trackMotion = (m, x, y, rotDeg, width, now, dt) => {
+    // 한동안 안 쟀으면(접혀 있다 다시 펼칠 때 등) 그 사이 건너뛴 거리는 속도로 치지 않는다
+    const fresh = now - m.t < 150 && dt > 0;
+    const vx = fresh ? (x - m.px) / dt : 0, vy = fresh ? (y - m.py) / dt : 0;
+    m.px = x; m.py = y; m.t = now;
+    const k = fresh ? 1 - Math.exp(-dt / MOTION.ease) : 1;
+    m.vx += (vx - m.vx) * k;
+    m.vy += (vy - m.vy) * k;
+    // 연이 기운 만큼 되돌려 연에 붙은 좌표로 (연 폭 단위)
+    const a = rotDeg * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+    const lx = (c * m.vx + sn * m.vy) / width, ly = (c * m.vy - sn * m.vx) / width;
+    const speed = Math.hypot(lx, ly);
+    m.s = smoothstep(MOTION.still, MOTION.full, speed);
+    if (speed > 1e-6) { m.x = -lx / speed; m.y = -ly / speed; }
+    m.ph += dt * 3 * MOTION.speed * m.s;
+    return m;
   };
   /* 바람 세기 → 천이 펄럭이는 세기(power)와 거센 정도(gust 0 ~ 1).
      포스터 메시·표지 메시·띠가 모두 같은 프레임의 같은 값을 쓴다.
@@ -894,7 +930,7 @@
     const arch = Math.sin(Math.PI * u), edge = (u - .5) * (u - .5);
     const free = cw.grow > 0 ? sparFree(u, v, cw.aspect) : 1;
     const held = 1 + (free - 1) * cw.grow;
-    const c = cw.grow > 0 ? clothWave(u, v, cw.phase, cw.gust, cw.aspect) : { depth: 0, rise: 0 };
+    const c = cw.grow > 0 ? clothWave(u, v, cw.phase, cw.gust, cw.aspect, cw.drag) : { depth: 0, rise: 0 };
     return {
       depth: cw.flex * cw.w * (arch * .10 + (.032 * arch + .18 * edge) * Math.sin(ph) * cw.wind * held)
            + cw.grow * cw.cloth * c.depth,
@@ -946,7 +982,7 @@
   // 천의 결 — clothWave() (JS) 와 같은 식. SPAR_GLSL 뒤에 붙인다.
   // (x: 깊이, y: 위아래로 밀림, z: 옆으로 밀림)
   const CLOTH_GLSL = `
-        vec3 clothWave(vec2 t, float ph, float gust) {
+        vec3 clothWave(vec2 t, float ph, float gust, vec3 drag) {
           vec3 d = abs(sparDists(t));
           float grip = ${glNum(SPAR.grip)}, hold = ${glNum(SPAR.hold)};
           float free = smoothstep(grip, hold, d.x) * smoothstep(grip, hold, d.y) * smoothstep(grip, hold, d.z);
@@ -960,12 +996,17 @@
           float chop = sin(d.x*15. - t.y*5. - ph*1.8 + side*2.3);
           float snap = sin(d.x*26. + t.y*10. - ph*3.1) * (.55 + .45*sin(ph*.53 + t.y*2.7 + side));
           float breathe = .7 + .3*sin(ph*.41 + t.y*2. + side*.6);
+          // 끌려가는 천 (drag.xy : 끌리는 쪽, drag.z : 세기)
+          float along = dot((t - .5) * vec2(1., aspect), drag.xy);
+          float tail = smoothstep(-.7, .7, along);
+          float wake = drag.z * (.3 + .7*tail) * sin(along*10. - ph*2.2);
+          float trail = drag.z * ${glNum(CLOTH.trail)} * (.3 + .7*tail);
           float flap = (.6 + .5*outer) * (sin(swell) + ${glNum(CLOTH.chop)}*(.6 + .9*gust)*chop)
-                     + ${glNum(CLOTH.snap)} * gust * outer * snap;
+                     + ${glNum(CLOTH.snap)} * gust * outer * snap + wake;
           float lean = reach*flap - ${glNum(CLOTH.billow)}*breathe;
           return vec3(lean * (lean > 0. ? free : back),
-                      hang*(.3 + .7*outer)*(.2*sin(swell + .85) + .05*gust*snap),
-                      side*hang*outer*(.22*sin(swell + 1.7) - .06));
+                      hang*((.3 + .7*outer)*(.2*sin(swell + .85) + .05*gust*snap) + drag.y*trail),
+                      hang*(side*outer*(.22*sin(swell + 1.7) - .06) + drag.x*trail));
         }`;
 
   /* 살 한 줄 = 원통. 마디마다 둘레를 돌아가며 꼭짓점을 찍고, 양 끝은
@@ -1982,19 +2023,26 @@
       // 손으로 끌고 돌리고 기울인 몫은 펼쳐져 있을 때만 쓴다 (blend 의 열린 쪽)
       const lineYaw = line ? LINE.yaw : 0;
       const outX = c.out * SLIDE.x * kwPx * spread, outY = -c.out * SLIDE.y * kwPx * spread;
+      const carX = blend(hx + S.hx + S.gx, c.x + c.dx + c.gx + c.lx);
+      const carY = blend(hy + S.hy + S.gy, c.y + c.dy + c.gy + c.ly);
+      const carRot = blend(rz, c.rotZ);
+      // 이 연이 얼마나 빨리 움직였는지 — 끌면 천이 끌리며 펄럭인다 (trackMotion)
+      trackMotion(c.mot || (c.mot = motionNew()), carX, carY, carRot, kwPx * scale, now, dt);
       c.el.style.transform =
-        `translate3d(${blend(hx + S.hx + S.gx, c.x + c.dx + c.gx + c.lx)}px, ` +
-        `${blend(hy + S.hy + S.gy, c.y + c.dy + c.gy + c.ly)}px, ${depth}px) ` +
+        `translate3d(${carX}px, ` +
+        `${carY}px, ${depth}px) ` +
         `rotateX(${blend(rx, c.fx + c.lrx)}deg) ` +
         `rotateY(${blend(ry, foldedYaw + lineYaw + c.fy + c.spin + c.lry)}deg) ` +
-        `rotateZ(${blend(rz, c.rotZ)}deg) translateZ(${-(1 - spread) * (i + 1) * .15}px) ` +
+        `rotateZ(${carRot}deg) translateZ(${-(1 - spread) * (i + 1) * .15}px) ` +
         (outX || outY ? `translate(${outX}px, ${outY}px) ` : '') +
         (fan ? `translateY(${pivot}px) rotate(${fan}deg) translateY(${-pivot}px) ` : '') +
         `scale(${scale}, ${scaleY})`;
       // 투명도는 쓰지 않는다. 포스터는 맨 앞 연 뒤에 포개져 있다가
       // 그대로 날아 나오고, 접으면 그대로 뒤로 빨려 들어간다.
       // 아래 가장자리(v=1)가 결 때문에 어디로 밀려났는지 — 메시의 식 그대로
-      const amp = meshOn && c.sheet ? c.sheet.w * .061 * wavePower * Math.min(1, S.sp * 2) : 0;
+      const amp = meshOn && c.sheet
+        ? c.sheet.w * .061 * (wavePower + MOTION.boost * c.mot.s) * Math.min(1, S.sp * 2) : 0;
+      const carGust = Math.max(waveGust, c.mot.s);
       const sheetW = c.sheet ? c.sheet.w : 1;
       /* 띠는 '펄럭이는 천에 붙어 있는 것' 처럼 움직여야 한다. 매달린 자리가
          어디로 밀렸는지(rise·depth)만 따라가면 띠는 뻣뻣한 막대처럼 제자리에
@@ -2014,10 +2062,10 @@
         }
         if (amp) {
           // 띠는 아래 모서리, 곧 아래 반달살 끝에 매달려 있어 거의 붙들려 있다
-          const ph = clothClock * 3 + c.seed, aspect = c.sheet.h / sheetW, e = .01;
-          const here = pageWave(u, 1, ph, amp, waveGust, aspect);
-          const riseL = pageWave(u - e, 1, ph, amp, waveGust, aspect).rise;
-          const riseR = pageWave(u + e, 1, ph, amp, waveGust, aspect).rise;
+          const ph = clothClock * 3 + c.seed + c.mot.ph, aspect = c.sheet.h / sheetW, e = .01;
+          const here = pageWave(u, 1, ph, amp, carGust, aspect, c.mot);
+          const riseL = pageWave(u - e, 1, ph, amp, carGust, aspect, c.mot).rise;
+          const riseR = pageWave(u + e, 1, ph, amp, carGust, aspect, c.mot).rise;
           rise  += spread * here.rise;
           depth += spread * here.depth;
           slope += spread * (riseR - riseL) / (2 * e * sheetW);
@@ -2427,6 +2475,7 @@
         uniform mat4 rotation;
         uniform vec2 size;
         uniform float time, flex, wind, sparOn, cloth, clothPhase, gust;
+        uniform vec3 drag;
         ${CLOTH_GLSL}
         vec3 surfaceAt(vec2 uv) {
           float u = uv.x, v = uv.y;
@@ -2436,7 +2485,7 @@
           // 연살이 붙어 있으면 살 자리는 붙들리고, 살에 매달린 천이 펄럭이며 부푼다
           float free = sparFree(uv);
           float held = mix(1., free, sparOn);
-          vec3 c = sparOn * cloth * clothWave(uv, clothPhase, gust);
+          vec3 c = sparOn * cloth * clothWave(uv, clothPhase, gust, drag);
           float depth = arch*.10 + (.032*arch+.18*edge)*sin(phase)*wind*held;
           vec3 point = vec3((uv-.5)*size + vec2(c.z, 0.), flex*size.x*depth + c.x);
           point.y += flex*size.x*.02*(u-.5)*cos(phase)*held + c.y;
@@ -2524,7 +2573,7 @@
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, coverIBO);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
     const uniforms = Object.fromEntries(['rotation','size','time','flex','wind','spread','sideWall',
-      'halfThickness','aspect','sparOn','shadowOn','cloth','clothPhase','gust'].map(
+      'halfThickness','aspect','sparOn','shadowOn','cloth','clothPhase','gust','drag'].map(
       name => [name, gl.getUniformLocation(program,name)]));
     let loaded = 0;
     for (const [unit, file] of ['bookcover.svg','backcover.svg'].entries()) {
@@ -2590,13 +2639,20 @@
       gl.uniform1f(uniforms.shadowOn, grow);
       /* 살에 매달린 천의 결 (px). 뒤 연과 같은 세기 — 접혀 있을 땐 책이라
          조금만, 펼치면 다 받는다. 손에 쥐어 흔들면(flex) 더 크게 펄럭인다. */
-      const cloth = w * .061 * power * (.35 + .65 * Math.min(1, S.sp * 2)) * flex / .76;
-      const clothPhase = time * 3;
+      // 잡고 끌면 그만큼 더 세게·빨리 펄럭이고 끌리는 쪽으로 천이 딸려 간다 (trackMotion)
+      const mot = S.mot || NO_DRAG, open = Math.min(1, S.sp * 2);
+      const cloth = w * .061 * (power * (.35 + .65 * open) + MOTION.boost * mot.s * (.5 + .5 * open))
+                  * flex / .76;
+      const clothPhase = time * 3 + (mot.ph || 0);
+      const flapGust = Math.max(gust, mot.s);
+      const drag = { x: mot.x, y: mot.y, s: mot.s };
       gl.uniform1f(uniforms.cloth, cloth);
       gl.uniform1f(uniforms.clothPhase, clothPhase);
-      gl.uniform1f(uniforms.gust, gust);
+      gl.uniform1f(uniforms.gust, flapGust);
+      gl.uniform3f(uniforms.drag, drag.x, drag.y, drag.s);
       // 띠가 같이 타도록 (coverSurface)
-      coverWave = { flex, wind: windNow, time, w, aspect: h / w, grow, cloth, phase: clothPhase, gust };
+      coverWave = { flex, wind: windNow, time, w, aspect: h / w, grow, cloth, phase: clothPhase,
+                    gust: flapGust, drag };
       gl.uniform1f(uniforms.spread,Math.min(1,S.sp*6));
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       /* 책은 부피감 없이 종이 한 장이다. 다만 두께가 딱 0 이면 앞표지와
@@ -2619,7 +2675,8 @@
           gl.uniform1f(u('sparOn'), grow);
           gl.uniform1f(u('cloth'), cloth);
           gl.uniform1f(u('clothPhase'), clothPhase);
-          gl.uniform1f(u('gust'), gust);
+          gl.uniform1f(u('gust'), flapGust);
+          gl.uniform3f(u('drag'), drag.x, drag.y, drag.s);
           gl.uniform1f(u('aspect'), h / w);
           gl.uniform1f(u('grow'), grow);
           gl.uniform1f(u('lift'), w * .002);
@@ -2663,6 +2720,7 @@
     const program = linkProgram(gl,
       `attribute vec2 uv;
         uniform float phase, amplitude, gust;
+        uniform vec3 drag;
         varying vec2 ink;
         varying float shade, shadeBack;
         ${SPAR_GLSL}
@@ -2670,7 +2728,7 @@
         ${head}
         /* 천의 결 — pageWave() 와 같은 식. 살이 붙은 자리는 붙들려 있고
            살에 매달린 천이 펄럭이며 바람에 뒤로 부푼다. (x: 깊이, y: 위아래, z: 옆) */
-        vec3 wave(vec2 t) { return amplitude * clothWave(t, phase, gust); }
+        vec3 wave(vec2 t) { return amplitude * clothWave(t, phase, gust, drag); }
         void main() {
           vec3 here = wave(uv);
           float e = 1./48.;
@@ -2725,7 +2783,7 @@
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pageIBO);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triangles), gl.STATIC_DRAW);
     const uniforms = Object.fromEntries(['pose', 'sheet', 'viewportSize', 'origin', 'phase', 'amplitude',
-                                         'aspect', 'shadowOn', 'gust']
+                                         'aspect', 'shadowOn', 'gust', 'drag']
       .map(name => [name, gl.getUniformLocation(program, name)]));
     const pages = cars.map(car => ({ car, texture: gl.createTexture(), revision: 0 }));
     canvas.className = 'train-mesh';
@@ -2754,7 +2812,6 @@
       gl.uniform2f(uniforms.origin, 0, -vh * .08);
       const grow = sparGrow();
       gl.uniform1f(uniforms.shadowOn, grow);
-      gl.uniform1f(uniforms.gust, gust);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       // Paint the back cover first so lower-numbered pages always overlap it.
       for (let i = pages.length - 1; i >= 0; i--) {
@@ -2779,8 +2836,13 @@
         gl.uniformMatrix4fv(uniforms.pose, false, pose);
         gl.uniform2f(uniforms.sheet, sheet.w, sheet.h);
         gl.uniform1f(uniforms.aspect, sheet.h / sheet.w);
-        gl.uniform1f(uniforms.phase, time * 3 + car.seed);
-        gl.uniform1f(uniforms.amplitude, sheet.w * .061 * power * Math.min(1, S.sp * 2));
+        // 잡고 끌면 그만큼 더 세게·빨리 펄럭이고 끌리는 쪽으로 천이 딸려 간다 (trackMotion)
+        const mot = car.mot || NO_DRAG;
+        gl.uniform1f(uniforms.phase, time * 3 + car.seed + (mot.ph || 0));
+        gl.uniform1f(uniforms.amplitude,
+                     sheet.w * .061 * (power + MOTION.boost * mot.s) * Math.min(1, S.sp * 2));
+        gl.uniform1f(uniforms.gust, Math.max(gust, mot.s));
+        gl.uniform3f(uniforms.drag, mot.x, mot.y, mot.s);
         gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_SHORT, 0);
         // 그 뒷면에 붙은 연살 (앞면이 보이면 종이에 가려진다)
         if (tubes && grow > .001)
@@ -3324,6 +3386,9 @@
       `translate3d(${(hx + S.hx + S.gx).toFixed(2)}px, ${(hy + S.hy + S.gy).toFixed(2)}px, ${coverDepth.toFixed(2)}px) ` +
       `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) ` +
       `scale(${S.scale.toFixed(4)})`;
+    // 표지가 얼마나 빨리 움직였는지 — 끌면 천이 끌리며 펄럭인다 (trackMotion)
+    trackMotion(S.mot || (S.mot = motionNew()), hx + S.hx + S.gx, hy + S.hy + S.gy, rz,
+                kwPx * S.scale, now, dt);
 
     /* 6. 꼬리 */
     const facing = Math.cos(ry * Math.PI / 180) >= 0 ? 1 : -1;
