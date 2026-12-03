@@ -909,7 +909,12 @@
      표지 메시와 포스터 메시가 같은 살 모양·같은 셰이더 조각을 쓴다.
      살 자리 계산은 GLSL 과 위 JS(sparFree) 가 같은 식이다. */
   const glNum = x => x.toFixed(5);
-  const KNOT = { r: 1.45, len: 5.6 };     // 매듭 반지름·길이 (살 굵기 단위)
+  /* 살이 엇갈린 두 자리를 실로 X 자로 감아 묶는다 (길이는 살 굵기 단위).
+       strands : 대각선 하나에 나란히 감긴 가닥 수 (대각선 둘이라 두 배)
+       thread  : 실 굵기의 절반
+       reach   : 엇갈린 자리 한가운데에서 실이 꺾여 내려가는 모서리까지
+       along·around : 가닥 하나를 나누는 마디 수 · 둘레 수 */
+  const LASH = { strands: 4, thread: .3, reach: 1.95, along: 36, around: 6 };
   const SPAR_GLSL = `
         uniform mediump float aspect;
         const float ROD = ${glNum(SPAR.rod)};
@@ -966,14 +971,12 @@
   /* 살 한 줄 = 원통. 마디마다 둘레를 돌아가며 꼭짓점을 찍고, 양 끝은
      반지름 0 인 고리로 막아 뚜껑을 씌운다.
      꼭짓점 하나 = (살을 따라 0~1, 둘레 각, 어느 살, 끝 -1·0·+1)
-     어느 살 : 0 가운데살, 1 위 반달살, 2 아래 반달살, 3·4 위·아래 매듭 */
+     어느 살 : 0 가운데살, 1 위 반달살, 2 아래 반달살,
+               3·4 위·아래로 살이 엇갈린 자리를 감은 실.
+     실은 가닥마다 닫힌 고리 하나다. 끝 자리에 10 + 가닥 번호를 적는다. */
   const SPAR_TUBE = (() => {
-    const around = 14, verts = [], idx = [];
-    // 살마다 굵기·결이 길이를 따라 바뀌므로 길이 방향으로 잘게 나눈다
-    for (const [which, along] of [[0, 48], [1, 64], [2, 64], [3, 6], [4, 6]]) {
-      const rings = [[0, -1]];
-      for (let s = 0; s <= along; s++) rings.push([s / along, 0]);
-      rings.push([1, 1]);
+    const verts = [], idx = [];
+    const tube = (which, rings, around) => {
       const base = verts.length / 4;
       for (const [t, cap] of rings)
         for (let a = 0; a <= around; a++) verts.push(t, a / around * Math.PI * 2, which, cap);
@@ -982,7 +985,20 @@
           const p = base + r * (around + 1) + a, q = p + around + 1;
           idx.push(p, q, p + 1, p + 1, q, q + 1);
         }
+    };
+    // 살마다 굵기·결이 길이를 따라 바뀌므로 길이 방향으로 잘게 나눈다
+    for (const [which, along] of [[0, 48], [1, 64], [2, 64]]) {
+      const rings = [[0, -1]];
+      for (let s = 0; s <= along; s++) rings.push([s / along, 0]);
+      rings.push([1, 1]);
+      tube(which, rings, 14);
     }
+    for (const which of [3, 4])
+      for (let k = 0; k < LASH.strands * 2; k++) {
+        const rings = [];
+        for (let s = 0; s <= LASH.along; s++) rings.push([s / LASH.along, 10 + k]);
+        tube(which, rings, LASH.around);
+      }
     return { verts: new Float32Array(verts), idx: new Uint16Array(idx) };
   })();
 
@@ -1013,11 +1029,6 @@
         float bambooNoise(float x) {
           float i = floor(x), f = fract(x);
           return mix(bambooHash(i), bambooHash(i + 1.), f*f*(3. - 2.*f));
-        }
-        // 마디 — 살마다 두세 군데, 자리는 살마다 조금씩 다르다 (0 ~ 1)
-        float bambooNode(float s, float seed) {
-          float f = fract(s / .42 + bambooHash(seed) * .9);
-          return exp(-(f - .5)*(f - .5) / .0006);
         }`;
   function makeSparTubes(gl, head) {
     const vertex = `attribute vec4 spar;
@@ -1035,39 +1046,74 @@
             // 세로살 : 위아래 끝은 종이 가장자리에서 살 굵기만큼 들여 앞면으로 삐져나오지 않게
             float y = .5*aspect - ROD;
             p = vec2(0., mix(-y, y, t));
-          } else if (which < 2.5) {
+          } else {
             // 반달살 : 위(아래) 두 모서리에서 내려와(올라와) 가운데에서 만난다
             float dir = which < 1.5 ? 1. : -1.;
             float r = (which < 1.5 ? SPAR_TOP : SPAR_BOTTOM) * aspect;
             float lead = asin(min(ROD / r, 1.));
             float a = mix(lead, PI - lead, t);
             p = vec2((.5 - ROD*1.3)*cos(a), dir*(-.5*aspect + r*sin(a)));
-          } else {
-            float y0 = which < 3.5 ? (SPAR_TOP - .5)*aspect : (.5 - SPAR_BOTTOM)*aspect;
-            p = vec2(0., y0 + (t - .5)*ROD*${glNum(KNOT.len)});
           }
           return p / vec2(1., aspect) + .5;
         }
         ${BAMBOO_GLSL}
+        /* 실 한 가닥이 감기는 길 — 그 자리의 종이 기준으로 (대각선 쪽, 종이에서
+           뒤로 잰 깊이). 엇갈린 자리를 대각선으로 넘어가 모서리에서 종이 쪽으로
+           내려가고, 살 밑으로 돌아 나온다. 모서리가 둥근 네모꼴이라 위는
+           살 등에 착 붙어 평평하다. */
+        vec2 lashLoop(float th, float a, float lo, float hi) {
+          float c = cos(th), s = sin(th);
+          return vec2(a * sign(c) * pow(abs(c), .55), mix(lo, hi, .5 + .5 * sign(s) * pow(abs(s), .55)));
+        }
         void main() {
           float t = spar.x, ang = spar.y, which = spar.z, cap = spar.w;
-          float knot = step(2.5, which);
-          float bamboo = 1. - knot;
+          if (which > 2.5) {
+            /* 살이 엇갈린 자리를 무명실로 X 자로 감아 묶었다. 대각선마다 몇 가닥이
+               나란히 감기고, 나중에 감은 대각선이 먼저 감은 것 위로 올라탄다.
+               손으로 감아서 가닥마다 각도·자리·당김이 조금씩 다르다. */
+            float k = cap - 10.;
+            float diag = k < ${glNum(LASH.strands - .5)} ? 1. : -1.;
+            float lane = mod(k, ${glNum(LASH.strands)}) - ${glNum((LASH.strands - 1) / 2)};
+            float jit = bambooHash(which * 31.7 + k * 7.13) - .5;
+            float y0 = which < 3.5 ? (SPAR_TOP - .5)*aspect : (.5 - SPAR_BOTTOM)*aspect;
+            vec2 c0 = vec2(0., y0) / vec2(1., aspect) + .5;
+            float e = .003;
+            vec3 du = normalize(surfaceAt(c0 + vec2(e, 0.)) - surfaceAt(c0 - vec2(e, 0.)));
+            vec3 dv = normalize(surfaceAt(c0 + vec2(0., e)) - surfaceAt(c0 - vec2(0., e)));
+            vec3 n = normalize(cross(du, dv));
+            float tilt = .785 + .14 * jit;                 // 꼭 45도로 감기진 않는다
+            vec3 D = normalize(cos(tilt) * du + diag * sin(tilt) * dv);
+            vec3 B = normalize(cross(n, D));
+            float px = unitPx();
+            float thr = ROD * ${glNum(LASH.thread)} * grow;
+            float lo = GAP * grow + thr;                     // 살 밑, 종이 바로 뒤
+            float hi = (GAP + ROD * 1.75) * grow + thr * (diag > 0. ? 2.7 : 1.);
+            float a = ROD * (${glNum(LASH.reach)} + .25 * jit) * grow;
+            float th = t * 2. * PI;
+            vec2 q = lashLoop(th, a, lo, hi);
+            vec2 q1 = lashLoop(th - .02, a, lo, hi), q2 = lashLoop(th + .02, a, lo, hi);
+            vec3 start = surfaceAt(c0) - n * lift + B * (lane * 2.05 + .4 * jit) * thr * px;
+            vec3 center = start + (D * q.x - n * q.y) * px;
+            vec3 T = normalize(D * (q2.x - q1.x) - n * (q2.y - q1.y));
+            vec3 Q = normalize(cross(T, B));
+            vec3 radial = cos(ang) * B + sin(ang) * Q;
+            gl_Position = project(center + radial * thr * px);
+            tubeNormal = turn(radial);
+            tubeMark = vec3(which, k * 8. + th, ang);
+            return;
+          }
           /* 손으로 깎은 살 — 빨대처럼 고르지 않다.
-             굵기가 길이를 따라 들쭉날쭉하고, 마디에서 살짝 불룩하며, 양 끝으로
-             갈수록 가늘게 깎여 있다. 단면은 납작하고(종이 쪽으로 얇고 옆으로
-             넓다) 그 납작한 결이 군데군데 조금씩 비틀린다. 살도 곧지 않고
-             옆으로 아주 살짝 굽이친다. */
+             굵기가 길이를 따라 들쭉날쭉하고, 양 끝으로 갈수록 가늘게 깎여 있다.
+             단면은 납작하고(종이 쪽으로 얇고 옆으로 넓다) 그 납작한 결이
+             군데군데 조금씩 비틀린다. 살도 곧지 않고 옆으로 아주 살짝 굽이친다. */
           float seed = which * 17.31 + 3.7;
           float s = t * (which < .5 ? aspect : 1.3);
           float shave = bambooNoise(s*13. + seed) - .5;
-          float node = bambooNode(s, seed);
           float taper = mix(which < .5 ? .82 : .62, 1., smoothstep(0., .22, min(t, 1. - t)));
-          float r = ROD * mix(1., ${glNum(KNOT.r)}, knot) * grow
-                  * (1. + bamboo * (.3*shave + .16*node)) * mix(1., taper, bamboo);
-          float wide = mix(1., 1.2, bamboo), thin = mix(1., .7, bamboo);
-          float twist = bamboo * .5 * (bambooNoise(s*4. + seed*2.3) - .5);
-          float bend = bamboo * .7 * (bambooNoise(s*3.2 + seed*1.7) - .5);
+          float r = ROD * grow * (1. + .3*shave) * taper;
+          float wide = 1.2, thin = .7;
+          float twist = .5 * (bambooNoise(s*4. + seed*2.3) - .5);
+          float bend = .7 * (bambooNoise(s*3.2 + seed*1.7) - .5);
           vec2 uv = axisAt(which, t);
           float e = .003;
           vec3 along = normalize(surfaceAt(axisAt(which, t + e)) - surfaceAt(axisAt(which, t - e)));
@@ -1087,7 +1133,7 @@
           bool rim = abs(cap) < .5;
           gl_Position = project(rim ? center + radial * r * px : center);
           tubeNormal = turn(rim ? normalDir : along * cap);
-          tubeMark = vec3(which, knot > .5 ? t * ${glNum(KNOT.len)} : s, ang);
+          tubeMark = vec3(which, s, ang);
         }`;
     const fragment = `
         #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -1105,28 +1151,30 @@
           float wrap = .5 + .5*dot(n, light);          // 그늘 쪽도 아주 깜깜하진 않게
           float which = tubeMark.x, s = tubeMark.y, ang = tubeMark.z;
           vec3 col;
-          if (which > 2.5) {                           // 실로 감은 매듭 — 실 결이 가로로 돈다
-            float thread = .5 + .5*sin(s * 7. + ang);
-            float soil = bambooNoise(s * 3. + ang * 1.3 + which * 5.);
-            col = mix(vec3(.80,.74,.60), vec3(.92,.87,.75), .35 + .65*soil)
-                * (.5 + .55*wrap) * (.8 + .2*thread);
+          if (which > 2.5) {
+            /* 무명실 — 꼰 실이라 비스듬한 결이 가닥을 따라 돌고, 가닥마다
+               색이 조금씩 다르다 (가닥 번호 k, 고리를 도는 각 th) */
+            float k = floor(s / 8.), th = s - k * 8.;
+            float ply = .5 + .5 * sin(th * 30. + ang * 2.);
+            float tint = bambooHash(k * 3.7 + which * 11.);
+            col = mix(vec3(.82,.77,.64), vec3(.94,.90,.80), tint)
+                * (.84 + .16 * ply) * (.5 + .55 * wrap);
           } else {
             /* 깎은 대나무 — 윤기 없는 나뭇결.
                섬유는 살을 따라 길게 난다: 둘레를 따라선 촘촘히 바뀌고
                (각은 정수 배로만 써야 이음매가 안 생긴다), 길이를 따라선 느리게
-               흔들린다. 길이를 따라 얼룩이 지고, 마디는 진한 고리로 남는다.
+               흔들린다. 길이를 따라 옅게 얼룩이 진다 — 살을 가로지르는 진한
+               줄(마디·점)은 두지 않는다.
                종이 반대쪽(바깥)은 겉껍질이라 조금 더 누렇고 아주 옅게 윤이 난다. */
             float seed = which * 17.31 + 3.7;
             float fiber = .5 + .5 * sin(ang * 7. + 2.6 * bambooNoise(s * 9. + seed));
             float fine = .5 + .5 * sin(ang * 13. + 3. * bambooNoise(s * 23. + seed * 1.9));
             float blotch = bambooNoise(s * 7. + seed * 3.1);
-            float speck = smoothstep(.82, .97, bambooNoise(s * 61. + seed * .7 + fiber * 2.));
             float skin = smoothstep(.2, .9, sin(ang));
             vec3 pale = vec3(.88,.79,.60), straw = vec3(.78,.64,.40), dark = vec3(.58,.44,.27);
             col = mix(straw, pale, .25 + .45*blotch + .2*fiber - .15*fine);
-            col = mix(col, dark, .35*(1. - fiber)*fine + .5*speck);
+            col = mix(col, dark, .35*(1. - fiber)*fine);
             col = mix(col, col * vec3(.94,.92,.80), skin * .6);            // 겉껍질
-            col = mix(col, vec3(.43,.31,.18), .7 * bambooNode(s, seed));    // 마디
             float spec = pow(max(0., dot(n, halfway)), 9.) * (.02 + .05*skin);
             col = col * (.48 + .6*wrap) + vec3(1.,.95,.82) * spec;
           }
