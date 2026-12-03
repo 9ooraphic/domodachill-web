@@ -761,7 +761,7 @@
     lag:    0.026,  // 바로 앞 칸을 따라가는 더딤
     lagAdd: 0.006,  // 한 칸 뒤로 갈 때마다 더 늦어지는 양
     sway:   0.16,   // 연마다 제멋대로 흔들리는 정도
-    pickScale: 1.07,// 호버하면 눌러보라는 듯 살짝 커진다
+    pickScale: 1.02,// 호버하면 아주 살짝 커진다 (나오는 건 SLIDE 가 맡는다)
     flutRate: 1.8,  // 포스터가 팔랑이는 빠르기
     /* 팔랑이는 각도. 실제로는 아래 tiltCap(앞뒤 칸을 안 뚫는 한계)이
        더 좁게 묶으므로, 여기는 그 한계까지 열어 두는 값이면 된다.
@@ -784,6 +784,22 @@
     letGo:  1.3     // 뒤 연을 끌었다 놓으면 제 자리로 돌아가는 시간 (초)
   };
 
+  /* 모바일 : 펼치면 연들이 사선 한 줄로 늘어선다. 앞(왼쪽 아래)에서 뒤(오른쪽
+     위)로 한 칸마다 x·y 만큼 비키고 z 만큼 물러난다 (연 폭 대비).
+     위아래로 쓸면 그 줄을 따라 앞으로 다가오거나 뒤로 물러난다 — 카메라가
+     줄을 타고 미끄러지는 것과 같다. 원근은 브라우저가 그대로 그린다. */
+  const LINE = {
+    x: .27, y: -.42, z: .56,
+    yaw: 22,        // 연마다 오른쪽이 뒤로 가게 돌려 세우는 각도 (도)
+    baseX: -.12,    // 맨 앞 칸이 서는 자리 (화면 가운데에서 폭·높이 대비)
+    baseY: .15,
+    perCard: 120,   // 손가락으로 이만큼(px) 쓸면 한 칸 넘어간다
+    coast: .32      // 손을 떼고 미끄러지는 기세가 잦아드는 시간 (초)
+  };
+  /* 커서(손가락)가 올라간 뒤 연은 줄에서 옆으로 빼 들듯 오른쪽 위로 살짝 나온다.
+     제 면을 따라 나오므로 돌려 세운 줄에서는 비스듬히 뒤로 빠진다 (연 폭 대비) */
+  const SLIDE = { x: .36, y: .08 };
+
 
   const cars = POSTERS.map((src, i) => {
     const bare = RIBCOL[i] === 'none';          // 뒤표지 : 띠 없음, 눌러도 설명 없음
@@ -804,8 +820,9 @@
        lx·ly·lrx·lry : 커서가 닿은 쪽으로 눌리듯 기우는 양 (맨 앞 연과 같은 손맛),
        mag : 화면에 찍히는 배율 (끈 거리를 제 깊이의 좌표로 되돌릴 때 쓴다) */
     // gx·gy : 이웃 연이 끌려서 같이 딸려 온 양,  spinIn·vIn : 줄을 타고 건너오는 비틀림
+    // out : 커서가 올라가 줄에서 옆으로 빠져나온 정도 (0 ~ 1)
     const hand = { dx: 0, dy: 0, spin: 0, vSpin: 0, lx: 0, ly: 0, lrx: 0, lry: 0, mag: 1,
-                   gx: 0, gy: 0, spinIn: 0, vIn: 0 };
+                   gx: 0, gy: 0, spinIn: 0, vIn: 0, out: 0 };
 
     if (bare) {
       train.appendChild(el);
@@ -979,7 +996,11 @@
   /* 맨 앞 연이 화면 밖으로 나가지 않게 줄 전체를 좁혀 쓸 때가 있다.
      그때 실제로 쓰는 간격 (stepX/stepY 에 squeeze 를 곱한 값) */
   let stepXe = 0, stepYe = 0, squeeze = 1;
-  let mobilePan = 0, displayedPan = 0;
+  /* 모바일 사선 줄에서 지금 몇 칸째가 맨 앞 자리에 와 있는지 (0 = 표지).
+     runTarget 은 손가락이 가리키는 곳, runShown 은 그리로 부드럽게 따라가는 값 */
+  let runTarget = 0, runShown = 0, runVel = 0;
+  const lineMode = () => vw <= 760;
+  const runMax = () => cars.length;
   const measureTrain = () => {
     const n = cars.length;
     const idealX = CAR.stepX * kwPx, idealY = -CAR.stepY * kwPx;
@@ -989,12 +1010,19 @@
     const kx = Math.min(1, roomX / (idealX * n));
     const ky = Math.max(Math.min(1, roomY / (idealY * n)), kx * 0.38);
     stepX = idealX * kx;
-    stepY = vw <= 760 ? -kwPx * .76 : -idealY * ky;
-    if (vw > 760) mobilePan = 0;
-    stepXe = stepX;  stepYe = stepY;
+    stepY = -idealY * ky;
     // 맨 앞 연은 두께와 기울기가 있어 그만큼은 비켜 줘야 안 닿는다
     zHead = CAR.zHead * kwPx;
     zStep = CAR.zStep * kwPx;
+    if (lineMode()) {
+      // 사선 줄 : 칸 사이가 모두 같다 (표지와 1번 사이도)
+      stepX = LINE.x * kwPx;
+      stepY = LINE.y * kwPx;
+      zHead = zStep = LINE.z * kwPx;
+    } else {
+      runTarget = runShown = runVel = 0;
+    }
+    stepXe = stepX;  stepYe = stepY;
 
     /* 기울이면 종이 끝이 앞뒤로 삐져나온다. 그 양이 칸 사이 깊이 간격을
        넘으면 서로 뚫고 들어간다.
@@ -1033,7 +1061,8 @@
       train.classList.add('live');                  // 이때만 포스터를 레이어로
       if (S.sp === 0) aimCenter();                    // 방향만 되돌릴 때는 현재 보정을 이어 간다
     }
-    hint.textContent = S.open ? '앞 연을 잡고 움직여보세요' : '눌러서 펼쳐보세요';
+    hint.textContent = !S.open ? '눌러서 펼쳐보세요'
+      : lineMode() ? '위아래로 쓸어 넘겨보세요' : '앞 연을 잡고 움직여보세요';
     hint.classList.remove('gone');
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => hint.classList.add('gone'), 4500);
@@ -1273,7 +1302,8 @@
 
   /* 줄연 한 프레임 : 맨 앞 연 뒤로 한 칸씩, 앞을 따라가며 */
   let shutT = 0;                                    // 다 접힌 뒤 기다린 시간
-  const stepTrain = (now, T, dt, wind, hx, hy, rx, ry, rz) => {
+  const stepTrain = (now, T, dt, wind, hx, hy, rx, ry, rz, run) => {
+    const line = lineMode();
     if (S.sp <= 0 && !S.open) {
       /* 접는 동작은 끝났어도 뒤쪽 칸들은 아직 날아 들어오는 중이다.
          (연이 늘 흔들리므로 '다 닿았다' 는 순간은 오지 않는다 —
@@ -1364,11 +1394,21 @@
          줄을 타고 그대로 전한다. 전부 넘기면 뒤로 갈수록 쌓여서 줄이
          통째로 밀려 나가므로, 넘기는 몫은 3 할 남짓으로 묶는다. */
       const PASS = .40;
-      const tx = ((px - psx * (1 - PASS)) / pw + stepXe * g) * wide + sx;
-      const ty = ((py - psy * (1 - PASS)) / pw + stepYe * g) * wide + sy;
-      // 깊이는 아예 움직이지 않는다. 접혀 있을 때도 제 깊이에 가 있고
-      // (안 보일 뿐) 펼쳐질 때 앞뒤로 오갈 일이 없으니 스칠 수가 없다.
-      c.z = -(zHead + zStep * i);
+      let tx, ty;
+      if (line) {
+        /* 사선 줄 : 표지(hx·hy, 이미 줄을 따라 옮겨진 자리)에서 i + 1 칸.
+           원근을 되돌리지 않고 3D 좌표 그대로 놓는다 — 뒤로 갈수록 간격이
+           좁아지며 한 점으로 모이는 진짜 줄이 된다. */
+        tx = hx + stepX * (i + 1) * g + sx;
+        ty = hy + stepY * (i + 1) * g + sy;
+        c.z = -zStep * (i + 1) + run * zStep;
+      } else {
+        tx = ((px - psx * (1 - PASS)) / pw + stepXe * g) * wide + sx;
+        ty = ((py - psy * (1 - PASS)) / pw + stepYe * g) * wide + sy;
+        // 깊이는 아예 움직이지 않는다. 접혀 있을 때도 제 깊이에 가 있고
+        // (안 보일 뿐) 펼쳐질 때 앞뒤로 오갈 일이 없으니 스칠 수가 없다.
+        c.z = -(zHead + zStep * i);
+      }
 
       /* 따라오는 더딤은 펼칠 때와 접을 때가 같다 (한쪽만 느슨하면 이질감이 든다).
 
@@ -1398,8 +1438,9 @@
                      * 2.0 * (.55 + .85 * gustLevel);
       c.rotZ = smooth(c.rotZ, clamp(-vx * 0.012, -3, 3) + tiltWave, 0.22, dt, 'cb' + i);
 
-      // 커서가 올라간 연만 살짝 커진다
+      // 커서가 올라간 연만 살짝 커지고, 줄에서 옆으로 빠져나온다
       c.hov = smooth(c.hov, S.pick === i ? CAR.pickScale : 1, 0.17, dt, 'ch' + i);
+      c.out = smooth(c.out, S.pick === i ? 1 : 0, 0.2, dt, 'cout' + i);
 
       /* 손으로 만지기 — 맨 앞 연과 같은 손맛이다.
          커서(손가락)가 닿으면 그 자리가 눌리듯 기울고, 잡고 끌면 손을 따라오고,
@@ -1488,7 +1529,6 @@
       const rebound = Math.sin(Math.PI * clamp((phase - .55) / .45, 0, 1)) * kwPx * .10;
       const scale = blend(1 + (S.scale - 1) * NEAR, c.hov);
       const depth = blend(S.z * NEAR + c.z * (1 - NEAR), c.z) + rebound + cameraDepth;
-      const panY = displayedPan * (1 - depth / PERSP);
       c.mag = PERSP / (PERSP - depth);
 
       /* 접혀 있을 때 : 뒤 연들이 표지 뒤에서 살짝씩 비어져 나와 바람에 흔들린다.
@@ -1509,12 +1549,15 @@
       const pivot = kwPx * 1.41033 * .5 * scaleY;       // 가운데에서 밑동까지
 
       // 손으로 끌고 돌리고 기울인 몫은 펼쳐져 있을 때만 쓴다 (blend 의 열린 쪽)
+      const lineYaw = line ? LINE.yaw : 0;
+      const outX = c.out * SLIDE.x * kwPx * spread, outY = -c.out * SLIDE.y * kwPx * spread;
       c.el.style.transform =
         `translate3d(${blend(hx + S.hx + S.gx, c.x + c.dx + c.gx + c.lx)}px, ` +
-        `${blend(hy + S.hy + S.gy, c.y + c.dy + c.gy + c.ly) + panY}px, ${depth}px) ` +
+        `${blend(hy + S.hy + S.gy, c.y + c.dy + c.gy + c.ly)}px, ${depth}px) ` +
         `rotateX(${blend(rx, c.fx + c.lrx)}deg) ` +
-        `rotateY(${blend(ry, foldedYaw + c.fy + c.spin + c.lry)}deg) ` +
+        `rotateY(${blend(ry, foldedYaw + lineYaw + c.fy + c.spin + c.lry)}deg) ` +
         `rotateZ(${blend(rz, c.rotZ)}deg) translateZ(${-(1 - spread) * (i + 1) * .15}px) ` +
+        (outX || outY ? `translate(${outX}px, ${outY}px) ` : '') +
         (fan ? `translateY(${pivot}px) rotate(${fan}deg) translateY(${-pivot}px) ` : '') +
         `scale(${scale}, ${scaleY})`;
       // 투명도는 쓰지 않는다. 포스터는 맨 앞 연 뒤에 포개져 있다가
@@ -1625,6 +1668,16 @@
   // 지금 커서 밑에 있는 뒤 연 (앞에서부터 찾는다 — 앞 연이 뒤를 가리므로)
   const carAt = (x, y) => {
     if (S.sp < 0.9 || openIdx >= 0 || !work) return -1;
+    /* 빠져나온 연은 제자리를 비우고 옆으로 가 있다. 그 빈자리에 커서가 남아
+       있어도 계속 집혀 있게 해야 들락날락 떨지 않는다 */
+    if (S.pick >= 0 && cars[S.pick].out > .02) {
+      const c = cars[S.pick], r = c.el.getBoundingClientRect();
+      const back = c.out * SLIDE.x * kwPx * (c.mag || 1);
+      if (x >= r.left - back && x <= r.right && y >= r.top && y <= r.bottom + back * .4) {
+        pickRect = r;
+        return S.pick;
+      }
+    }
     for (let i = 0; i < cars.length; i++) {
       const r = cars[i].el.getBoundingClientRect();
       if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
@@ -2510,8 +2563,18 @@
       cameraDepth = PERSP * (1 - 1 / zoom);
     }
     S.sp = clamp(S.sp + dt * (S.open ? 1 : -CAR.closeRate) / SPAN, 0, 1);
-    if (!S.open && S.sp === 0) mobilePan = 0;
-    displayedPan = mobilePan * S.sp;
+
+    /* 모바일 사선 줄 : 손을 뗀 뒤에도 기세만큼 더 미끄러지다 멎는다.
+       다 접히면 처음(표지가 맨 앞)으로 되돌려 둔다 */
+    if ((!S.open && S.sp === 0) || !lineMode()) {
+      runTarget = runShown = runVel = 0;
+    } else if (runVel && !mobileSwipe?.scrolling) {
+      runTarget = clamp(runTarget + runVel * dt, 0, runMax());
+      runVel *= Math.exp(-dt / LINE.coast);
+      if (Math.abs(runVel) < .02 || runTarget === 0 || runTarget === runMax()) runVel = 0;
+    }
+    runShown = smooth(runShown, runTarget, 0.16, dt, 'run');
+    const run = runShown * S.sp;               // 접히는 동안은 줄과 함께 제자리로
 
     /* 펼쳐진 정도를 css 에 넘긴다. 꼬리가 나타나는 것, 책 두께가 걷히는 것,
        연이 가운데에서 위로 올라가는 것이 전부 여기에 매달려 있다 */
@@ -2622,7 +2685,8 @@
     S.jPitch = smooth(S.jPitch, (g1 * 0.58 + g2 * 0.42) * CFG.gustPitch * calm, ge, dt, 'jp');
 
     let rx = S.rotX * flightMotion + S.jPitch;
-    let ry = S.rotY + sway * flightMotion + S.jYaw;
+    // 모바일 사선 줄에서는 표지도 다른 연들처럼 오른쪽이 뒤로 가게 돌려 선다
+    let ry = S.rotY + sway * flightMotion + S.jYaw + (lineMode() ? LINE.yaw * S.sp : 0);
     let rz = S.rotZ * flightMotion + S.jRoll;
 
     /* 5. 호버 */
@@ -2705,17 +2769,20 @@
        0.3 초면 펼치는 동안(≈2 초)에 이미 다 좁혀져서, 칸들이 처음부터
        제 자리로 곧장 날아간다. */
     squeeze = smooth(squeeze, fit.squeeze, 0.3, dt, 'sqz');
-    stepXe = stepX * squeeze;
-    stepYe = vw <= 760 ? stepY : stepY * squeeze;
+    const line = lineMode();
+    stepXe = line ? stepX : stepX * squeeze;
+    stepYe = line ? stepY : stepY * squeeze;
 
-    S.cx = smooth(S.cx, wantX * squeeze * S.sp, 0.32, dt, 'ccx');
-    const trainCenterY = vw <= 760 ? vh * .16 : -stepY * half * squeeze + up + midY * squeeze;
+    // 모바일 : 표지는 화면 왼쪽 아래의 '맨 앞 자리' 에 서고, 줄은 거기서 오른쪽 위로 간다
+    S.cx = smooth(S.cx, (line ? vw * LINE.baseX : wantX * squeeze) * S.sp, 0.32, dt, 'ccx');
+    const trainCenterY = line ? vh * LINE.baseY : -stepY * half * squeeze + up + midY * squeeze;
     S.cy = smooth(S.cy, trainCenterY * S.sp,
                   0.32, dt, 'ccy');
-    const hx = S.x + S.jx + S.cx, hy = S.y + S.jy + S.cy;
+    /* 줄을 따라 run 칸만큼 앞으로 나온다. 표지를 옮기면 뒤 연들은 표지에서
+       한 칸씩 이어지므로 줄 전체가 같이 다가온다 (카메라가 줄을 타는 것과 같다) */
+    const hx = S.x + S.jx + S.cx - run * stepX, hy = S.y + S.jy + S.cy - run * stepY;
 
-    const coverDepth = S.z + cameraDepth;
-    const coverPan = displayedPan * (1 - coverDepth / PERSP);
+    const coverDepth = S.z + cameraDepth + (line ? run * zStep : 0);
 
     /* 뒤 연을 끌어내면 줄에 매인 맨 앞 연도 그쪽으로 딸려 온다 (멀수록 덜).
        뒤 연들의 자리를 정하는 hx·hy 에는 넣지 않는다 — 넣으면 뒤 연들이
@@ -2731,7 +2798,7 @@
     S.gy = smooth(S.gy, tugY / kiteMag, linkLag(-1, linkSrc), dt, 'sgy');
 
     kite.style.transform =
-      `translate3d(${(hx + S.hx + S.gx).toFixed(2)}px, ${(hy + S.hy + S.gy + coverPan).toFixed(2)}px, ${coverDepth.toFixed(2)}px) ` +
+      `translate3d(${(hx + S.hx + S.gx).toFixed(2)}px, ${(hy + S.hy + S.gy).toFixed(2)}px, ${coverDepth.toFixed(2)}px) ` +
       `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) ` +
       `scale(${S.scale.toFixed(4)})`;
 
@@ -2753,7 +2820,7 @@
     }
 
     /* 7. 줄연 */
-    stepTrain(now, T, dt, wind, hx, hy, rx, ry, rz);
+    stepTrain(now, T, dt, wind, hx, hy, rx, ry, rz, run);
 
     /* 8. 종이가 휘는 결. 결이 느리게 흐르므로 두 프레임에 한 번만 다시
           그려도 눈에는 똑같고, 그리는 값은 절반으로 준다. */
@@ -2783,7 +2850,7 @@
   /* 잡기 ----------------------------------------------------------- */
   const centerOf = () => {
     const r = stage.getBoundingClientRect();
-    return [r.left + r.width / 2, r.top + r.height / 2 + displayedPan];
+    return [r.left + r.width / 2, r.top + r.height / 2];
   };
 
   // 연이 움직이는 동안에도 호버가 어긋나지 않게 매 프레임 직접 짚어본다
@@ -2802,7 +2869,13 @@
         }
       }
       if (mobileSwipe?.scrolling) {
-        mobilePan = clamp(mobilePan + e.clientY - mobileSwipe.lastY, mobileSwipe.min, mobileSwipe.max);
+        // 손가락을 위로 올리면 줄이 앞으로 다가온다 (다음 연이 맨 앞 자리로)
+        const step = -(e.clientY - mobileSwipe.lastY) / LINE.perCard;
+        runTarget = clamp(runTarget + step, 0, runMax());
+        const nowT = performance.now();
+        const dtm = Math.max(8, nowT - mobileSwipe.t);
+        mobileSwipe.v = mobileSwipe.v * .5 + step / (dtm / 1000) * .5;
+        mobileSwipe.t = nowT;
         mobileSwipe.lastY = e.clientY;
         return;
       }
@@ -2903,28 +2976,16 @@
 
   let mobileSwipe = null;
 
-  const mobileScrollBounds = () => {
-    const viewport = sky.getBoundingClientRect();
-    const cards = [kite, ...cars.map(car => car.el)];
-    const bounds = cards.map(card => card.getBoundingClientRect());
-    const top = Math.min(...bounds.map(rect => rect.top)) - displayedPan;
-    const bottom = Math.max(...bounds.map(rect => rect.bottom)) - displayedPan;
-    return {
-      min: Math.min(0, viewport.bottom - 92 - bottom),
-      max: Math.max(0, viewport.top + Math.min(140, viewport.height * .2) - top)
-    };
-  };
-
   sky.addEventListener('wheel', e => {
     if (!S.open || S.grab || carGrab || openIdx >= 0 || e.ctrlKey) return;
-    if (!mobileMenu.matches && S.sp < 1) return;
+    if (!lineMode() && S.sp < 1) return;
     if (e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .work')) return;
     if (menu.querySelector('[aria-expanded="true"]') || !e.deltaY) return;
     e.preventDefault();
     const units = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? vh : 1;
-    if (mobileMenu.matches) {
-      const { min, max } = mobileScrollBounds();
-      mobilePan = clamp(mobilePan - e.deltaY * units, min, max);
+    if (lineMode()) {
+      runVel = 0;
+      runTarget = clamp(runTarget + e.deltaY * units / LINE.perCard, 0, runMax());
       return;
     }
     const delta = clamp(e.deltaY * units, -160, 160);
@@ -2943,9 +3004,10 @@
     if (!e.isPrimary || e.button !== 0 || S.grab || carGrab || mobileSwipe) return;
     if (openIdx >= 0 || e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode')) return;
     if (menuToggle.getAttribute('aria-expanded') === 'true') return;
-    if (mobileMenu.matches && S.open) {
-      const { min, max } = mobileScrollBounds();
-      mobileSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY, lastY: e.clientY, min, max, scrolling: false };
+    if (lineMode() && S.open) {
+      runVel = 0;                                   // 미끄러지던 줄은 손이 닿으면 멎는다
+      mobileSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY, lastY: e.clientY,
+                      t: performance.now(), v: 0, scrolling: false };
     }
     const body = onBody(e.clientX, e.clientY);
     const hit  = body ? null : tailHit(e.clientX, e.clientY);
@@ -2995,9 +3057,13 @@
     liftTouch(e);
     const released = e.type === 'pointerup';
     if (mobileSwipe?.id === e.pointerId) {
-      const scrolling = mobileSwipe.scrolling;
+      const { scrolling, v, t } = mobileSwipe;
       mobileSwipe = null;
-      if (scrolling) return;
+      if (scrolling) {
+        // 멈췄다 뗀 손가락은 기세가 없다
+        runVel = released && performance.now() - t < 90 ? clamp(v, -14, 14) : 0;
+        return;
+      }
     }
     if (carGrab && e.pointerId === carGrab.id) {     // 쥐었던 뒤 연을 놓는다
       const { i, sx, sy, moved, t0 } = carGrab;
