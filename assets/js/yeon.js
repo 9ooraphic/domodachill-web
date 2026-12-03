@@ -763,6 +763,13 @@
          0.026 + 0.006 → 꼬리까지 0.38초 (줄이 팽팽하게 끌려온다) */
     lag:    0.026,  // 바로 앞 칸을 따라가는 더딤
     lagAdd: 0.006,  // 한 칸 뒤로 갈 때마다 더 늦어지는 양
+    /* 맨 앞 연을 손으로(또는 얼레로) 끌어낸 몫은 위의 팽팽한 더딤과 따로,
+       줄을 타고 한 칸씩 늦게 뒤로 전해진다. 실에 꿰여 바람에 떠 있는 연들이라
+       앞 연이 움직이면 바로 뒤 칸이 조금 늦게, 그 뒤 칸이 또 늦게 끌려온다.
+         lag 값 그대로 (0.026) → 앞 연과 똑같이 움직여 한 장처럼 보였다
+         0.09 + 0.012 → 꼬리까지 1초 남짓. 끈 쪽으로 줄이 물결처럼 휘었다 펴진다 */
+    tow:    0.09,   // 끌어낸 몫이 바로 뒤 칸에 닿는 더딤 (초)
+    towAdd: 0.012,  // 한 칸 뒤로 갈 때마다 더 늦어지는 양
     sway:   0.16,   // 연마다 제멋대로 흔들리는 정도
     pickScale: 1.02,// 호버하면 아주 살짝 커진다 (나오는 건 SLIDE 가 맡는다)
     flutRate: 1.8,  // 포스터가 팔랑이는 빠르기
@@ -1292,7 +1299,7 @@
     // gx·gy : 이웃 연이 끌려서 같이 딸려 온 양,  spinIn·vIn : 줄을 타고 건너오는 비틀림
     // out : 커서가 올라가 줄에서 옆으로 빠져나온 정도 (0 ~ 1)
     const hand = { dx: 0, dy: 0, spin: 0, vSpin: 0, lx: 0, ly: 0, lrx: 0, lry: 0, mag: 1,
-                   gx: 0, gy: 0, spinIn: 0, vIn: 0, out: 0 };
+                   gx: 0, gy: 0, spinIn: 0, vIn: 0, out: 0, towX: 0, towY: 0 };
 
     if (bare) {
       train.appendChild(el);
@@ -1899,8 +1906,9 @@
     if (S.sp < 1) { steadyAt = 0; return; }
     /* 뒤 연을 손으로 끌어내 있거나 만지는 중이면 재지 않는다. 그 연이
        나가 있는 만큼을 '줄이 치우쳤다' 로 읽고 줄 전체를 되밀어 버린다. */
-    if (carGrab || S.pick >= 0 || S.hover ||
+    if (carGrab || S.pick >= 0 || S.hover || Math.abs(S.offX) + Math.abs(S.offY) > 0.5 ||
         cars.some(c => Math.abs(c.dx) + Math.abs(c.dy) + Math.abs(c.gx) + Math.abs(c.gy) > 0.5
+                       || Math.abs(c.towX - S.offX) + Math.abs(c.towY - S.offY) > 0.5
                        || c.spin)) return;
     if (!steadyAt) { steadyAt = now; return; }
     if (now - steadyAt < 500 || now - midAt < 450) return;
@@ -2016,7 +2024,10 @@
     const meshOn = train.classList.contains('has-mesh');
     const wavePower = clothPower(wind, gustLevel), waveGust = clothGust(wind);
 
-    let px = hx, py = hy, psx = 0, psy = 0, pw = 1;   // pw : 앞 칸의 원근 배율
+    /* 맨 앞 연을 손으로 끌어낸 몫(S.offX·offY)은 빼 두고 줄을 세운 뒤,
+       칸마다 줄을 타고 늦게 전해진 몫(towX·towY)을 따로 더한다 (CAR.tow) */
+    let px = hx - S.offX, py = hy - S.offY, psx = 0, psy = 0, pw = 1;   // pw : 앞 칸의 원근 배율
+    let towX = S.offX, towY = S.offY;                  // 바로 앞 칸까지 전해진 몫
 
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
@@ -2080,8 +2091,8 @@
         /* 사선 줄 : 표지(hx·hy, 이미 줄을 따라 옮겨진 자리)에서 i + 1 칸.
            원근을 되돌리지 않고 3D 좌표 그대로 놓는다 — 뒤로 갈수록 간격이
            좁아지며 한 점으로 모이는 진짜 줄이 된다. */
-        tx = hx + stepX * (i + 1) * g + sx;
-        ty = hy + stepY * (i + 1) * g + sy;
+        tx = hx - S.offX + stepX * (i + 1) * g + sx;
+        ty = hy - S.offY + stepY * (i + 1) * g + sy;
         c.z = -zStep * (i + 1) + run * zStep;
       } else {
         tx = ((px - psx * (1 - PASS)) / pw + stepXe * g) * wide + sx;
@@ -2106,8 +2117,13 @@
       const x0 = c.x;
       c.x = smooth(c.x, tx, lag, dt, 'cx' + i);
       c.y = smooth(c.y, ty, lag, dt, 'cy' + i);
+      // 끌어낸 몫은 바로 앞 칸을 늦게 쫓는다. 원근 칸에선 제 깊이의 좌표로 (× wide)
+      const towLag = CAR.tow + CAR.towAdd * i, towK = line ? 1 : wide, tow0 = c.towX;
+      c.towX = smooth(c.towX, towX, towLag, dt, 'ctx' + i);
+      c.towY = smooth(c.towY, towY, towLag, dt, 'cty' + i);
+      towX = c.towX;  towY = c.towY;
 
-      const vx = (c.x - x0) / dt;
+      const vx = (c.x - x0 + (c.towX - tow0) * towK) / dt;
       /* 기우는 것도 같은 물결을 탄다. 앞 칸이 기울고 나서 이 칸이 기운다.
          맨 앞 연이 3~4도씩 구르니 뒤 칸도 그만큼은 흔들려야 한 줄로 보인다.
          구르는 건 제 평면 안에서 도는 거라 앞뒤 칸을 뚫을 일이 없어서
@@ -2231,8 +2247,8 @@
       // 손으로 끌고 돌리고 기울인 몫은 펼쳐져 있을 때만 쓴다 (blend 의 열린 쪽)
       const lineYaw = line ? LINE.yaw : 0;
       const outX = c.out * SLIDE.x * kwPx * spread, outY = -c.out * SLIDE.y * kwPx * spread;
-      const carX = blend(hx + S.hx + S.gx, c.x + c.dx + c.gx + c.lx);
-      const carY = blend(hy + S.hy + S.gy, c.y + c.dy + c.gy + c.ly);
+      const carX = blend(hx + S.hx + S.gx, c.x + c.towX * towK + c.dx + c.gx + c.lx);
+      const carY = blend(hy + S.hy + S.gy, c.y + c.towY * towK + c.dy + c.gy + c.ly);
       const carRot = blend(rz, c.rotZ);
       // 이 연이 얼마나 빨리 움직였는지 — 끌면 천이 끌리며 펄럭인다 (trackMotion)
       trackMotion(c.mot || (c.mot = motionNew()), carX, carY, carRot, kwPx * scale, now, dt);
