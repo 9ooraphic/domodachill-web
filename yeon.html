@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#5361cc">
   <title>연 — domodachill</title>
   <meta name="description" content="domodachill 프로젝트 — 연">
-  <link rel="stylesheet" href="assets/css/yeon.css?v=60">
+  <link rel="stylesheet" href="assets/css/yeon.css?v=61">
 
   <!-- Adobe Fonts : proxima-nova-hangeul, adobe-garamond-pro -->
   <script>
@@ -122,6 +122,24 @@
         <path class="reel-turn-cw"  d="M33.6,-23.5A41,41 0 0 1 33.6,23.5M39.3,21.4L33.6,23.5L33.6,17.4"/>
         <path class="reel-turn-ccw" d="M-33.6,-23.5A41,41 0 0 0 -33.6,23.5M-39.3,21.4L-33.6,23.5L-33.6,17.4"/>
       </svg>
+      <!-- 펼치기 유도 : 손가락이 얼레 가운데를 톡톡 누르고 물결이 퍼진다 (손끝 = 0,0) -->
+      <svg class="reel-tap" viewBox="-50 -50 100 100" aria-hidden="true">
+        <defs>
+          <g id="reelHand">
+            <rect x="-3.6" y="0" width="7.2" height="20" rx="3.6"/>
+            <rect x="2.6" y="9.5" width="5.8" height="10" rx="2.9"/>
+            <rect x="7.6" y="11" width="5.8" height="9" rx="2.9"/>
+            <rect x="-3.6" y="12.5" width="17" height="15.5" rx="5.5"/>
+            <rect x="-11" y="15.6" width="9.5" height="5.6" rx="2.8" transform="rotate(34 -6.2 18.4)"/>
+          </g>
+        </defs>
+        <circle class="reel-tap-ring" r="9"/>
+        <circle class="reel-tap-ring" r="9"/>
+        <g class="reel-tap-hand">
+          <use href="#reelHand" class="reel-tap-edge"/>
+          <use href="#reelHand" class="reel-tap-fill"/>
+        </g>
+      </svg>
     </button>
 
     <!-- 작품 설명 : 뒤 연을 누르면 포스터가 커지면서 열린다 -->
@@ -150,7 +168,7 @@
   <script src="assets/js/weather.js?v=3"></script>
   <script src="assets/js/works.js"></script>
   <script src="assets/js/reel.js?v=4"></script>
-  <script src="assets/js/yeon.js?v=67"></script>
+  <script src="assets/js/yeon.js?v=68"></script>
 
   <!-- 주소에 ?debug=1 을 붙이면 하늘 테스트용 시간바를 띄운다. -->
   <script>

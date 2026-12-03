@@ -918,8 +918,53 @@ body {
   50%      { opacity: .95; }
 }
 .reel.turned .reel-turn { opacity: .55; }
+.reel.invite .reel-turn { opacity: .3; }        /* 손가락이 나오면 화살표는 물러난다 */
 .reel.cranking .reel-turn { opacity: .9; }
 .reel.open .reel-turn { opacity: 0; }
+
+/* 펼치기 유도 : 손가락이 얼레 가운데를 톡톡 두 번 누르고 쉰다. 누를 때마다 물결이
+   얼레 테두리까지 퍼진다. yeon.js 가 .invite 를 붙였을 때만 (한 번도 펼쳐 보지 않았고
+   잠깐 가만히 있을 때). 좌표는 얼레 가운데 = 0,0 */
+.reel-tap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  filter: drop-shadow(0 2px 4px rgb(20 30 60 / .3));
+  transition: opacity 400ms ease;
+}
+.reel.invite .reel-tap { opacity: 1; }
+.reel-tap-edge { fill: none; stroke: rgb(24 34 54 / .5); stroke-width: 2.4; stroke-linejoin: round; }
+.reel-tap-fill { fill: #fff; }
+.reel-tap-hand,
+.reel-tap-ring { transform-box: view-box; transform-origin: 0 0; }
+.reel-tap-hand { transform: translate(7px, 10px); }
+.reel-tap-ring {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+  opacity: 0;
+}
+.reel.invite .reel-tap-hand { animation: reel-tap-hand 2.6s ease-in-out infinite; }
+.reel.invite .reel-tap-ring { animation: reel-tap-ring 2.6s ease-out infinite; }
+.reel.invite .reel-tap-ring + .reel-tap-ring { animation-delay: .47s; }
+@keyframes reel-tap-hand {
+  0%, 100% { transform: translate(7px, 10px); }
+  10%      { transform: translate(1px, 2px) scale(.9); }
+  18%      { transform: translate(5px, 7.5px); }
+  28%      { transform: translate(1px, 2px) scale(.9); }
+  38%      { transform: translate(7px, 10px); }
+}
+@keyframes reel-tap-ring {
+  0%, 9%   { transform: scale(.4); opacity: 0; }
+  10%      { transform: scale(.5); opacity: .95; }
+  46%      { transform: scale(3.4); opacity: 0; }
+  100%     { transform: scale(3.4); opacity: 0; }
+}
 /* 넓은 화면에선 메뉴 글씨(22px)에 맞춰 조금 키운다 */
 @media (min-width: 761px) {
   .reel { --reel-c: 140px; }
@@ -927,6 +972,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .reel-turn-cw,
   .reel-turn-ccw { animation: none; opacity: .8; }
+  .reel.invite .reel-tap-hand,
+  .reel.invite .reel-tap-ring { animation: none; }
 }
 /* 메뉴나 설명창이 떠 있을 때는 걷어 둔다 */
 .sky:has(.menu-toggle[aria-expanded="true"], .info-panel:not([inert]), .work[open]) > :is(.reel, .kite-line) {

@@ -1571,6 +1571,8 @@
                        제자리로. 접혀 있을 때 책 반대쪽으로 휙 잡아채며 놓아도 날린다
        톡 누르기     : 접혀 있으면 실패가 휙 풀리며 책이 펼쳐지고, 펼쳐져 있으면 휙 감으며 접힌다
      실을 다 풀면 얼레와 연이 숨 쉬듯 커졌다 작아지며 눌러 보라고 알린다.
+     아직 한 번도 펼쳐 보지 않았으면, 잠깐 가만히 있을 때 작은 손가락이 얼레 가운데를
+     톡톡 누르며 물결이 퍼진다 (.reel.invite). 한 번 펼쳐 보면 다시 나오지 않는다.
      얼레는 손에 쥔 것처럼 화면 왼쪽 아래에 있다. 펼친 뒤 줄을 따라 넘기면(모바일) 얼레도
      장면과 함께 화면 밖으로 밀려나고, 처음 자리로 돌아오면 다시 들어온다. 피씨에서
      확대하면 화면 가운데에서 바깥으로 밀려난다 (카메라가 다가가는 것과 같다).
@@ -1589,9 +1591,10 @@
        kick : 펼치고 접을 때 실패가 풀리고 감기는 빠르기 (라디안/초)
        unwind : 푸는 방향 (-1 = 앞에서 보아 시계 방향)
        hub : 얼레 가운데에서 이만큼(px) 안쪽은 도는 방향을 읽지 않는다
-       teeth : 한 바퀴에 톱니가 걸리는 수 (손끝 진동), buzz · stop : 톱니 · 끝에 닿을 때 진동 (ms)
+       teeth : 한 바퀴에 톱니가 걸리는 수 (손끝 진동 · 톱니 소리), buzz · stop : 톱니 · 끝에 닿을 때 진동 (ms)
        frame : 줄을 따라 넘긴 만큼 얼레가 밀려나는 배율 (1 = 표지가 움직이는 만큼)
-       pulse : 다 풀었을 때 커지는 몫 (얼레, 연), beat : 한 번 숨 쉬는 시간 (초) */
+       pulse : 다 풀었을 때 커지는 몫 (얼레, 연), beat : 한 번 숨 쉬는 시간 (초)
+       invite · inviteFull : 이만큼(초) 가만히 있으면 손가락이 톡톡 (다 풀었으면 더 빨리) */
   const reel = document.getElementById('reel');
   const kiteLine = document.getElementById('kiteLine');
   const linePath = kiteLine && kiteLine.querySelector('path');
@@ -1603,7 +1606,7 @@
                  hold: .06, back: .45, tug: .75, slack: .6, lag: .25, aim: .3, yank: 350,
                  show: .35, delay: .6, kick: 24, unwind: -1, hub: 6,
                  teeth: 18, buzz: 9, stop: 28, frame: 1.15,
-                 pulse: [.09, .045], beat: 1.25 };
+                 pulse: [.09, .045], beat: 1.25, invite: 2.4, inviteFull: .8 };
   /* 실 풀기·감기 — fly 는 풀린 정도 (0 = 손 가까이, 1 = 다 풀었다). 펼치면 다 감아 들인다.
        depth : 다 풀었을 때 물러나는 깊이 (px, 원근 1500 기준 — 크기가 절반쯤)
        rise·drift : 그때 화면에서 올라가는 높이 (화면 높이 대비) · 바람 따라 비키는 폭 (화면 폭 대비)
@@ -1629,39 +1632,68 @@
   // 푸는 쪽은 앞에서 보아 시계 방향 (REEL.unwind) — 오른쪽으로 돌리면 풀린다
   const flyReel = dir => { reelSpin = REEL.kick * dir * REEL.unwind; };
 
-  /* 손끝 진동 — 얼레 톱니가 걸리는 '드드득'.
-     안드로이드는 navigator.vibrate. iOS 사파리에는 그게 없어서, iOS 18 부터 스위치
-     체크박스를 켜고 끌 때 나는 탭틱을 빌린다 (보이지 않는 스위치를 눌러 준다).
-     둘 다 없으면 (피씨) 아무 일도 하지 않는다 */
-  const haptic = (() => {
-    if (typeof navigator.vibrate === 'function') {
-      // 크롬은 화면을 한 번이라도 톡 누르기 전엔 진동을 막고 콘솔에 오류를 남긴다 — 그 전엔 부르지 않는다
-      return ms => {
-        if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
-        try { navigator.vibrate(ms); } catch (_) { /* 막혀 있으면 조용히 */ }
-      };
-    }
-    const ios = /iP(hone|od|ad)/.test(navigator.platform)
-             || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
-    if (!ios) return () => {};
-    const label = document.createElement('label');
-    label.setAttribute('aria-hidden', 'true');
-    label.style.display = 'none';
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.tabIndex = -1;
-    box.setAttribute('switch', '');
-    label.append(box);
-    document.body.append(label);
-    return () => label.click();
+  /* 손끝 느낌 — 얼레 톱니가 걸리는 '드드득'.
+     안드로이드는 진동 (navigator.vibrate). 아이폰 사파리는 웹페이지에 진동을 내주지
+     않아서 대신 아주 작은 톱니 소리를 낸다 — 걸러 낸 잡음을 3 밀리초쯤 톡 튀긴다.
+     소리는 사용자가 화면을 톡 누를 때만 깨울 수 있어서 (손가락을 뗄 때), 처음 돌리는
+     한 번은 조용할 수 있다. 무음 모드에선 들리지 않는다. 피씨(마우스)는 아무것도 없다 */
+  const canVibrate = typeof navigator.vibrate === 'function';
+  const clicker = (() => {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (canVibrate || !AC) return null;
+    let ctx = null, grain = null;
+    const wake = () => {
+      try {
+        if (!ctx) {
+          ctx = new AC();
+          // 톡 : 3~4 밀리초 만에 잦아드는 잡음 한 알
+          const n = Math.round(ctx.sampleRate * .03);
+          grain = ctx.createBuffer(1, n, ctx.sampleRate);
+          const d = grain.getChannelData(0);
+          for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (n * .12));
+        }
+        if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      } catch (_) { /* 소리를 못 내는 환경이면 조용히 */ }
+    };
+    // strong : 끝까지 풀거나 감아 멈출 때 — 낮고 조금 큰 '탁'
+    const play = strong => {
+      if (!ctx || ctx.state !== 'running') return;
+      const t = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = grain;
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = strong ? 1100 : 2800 + Math.random() * 900;   // 톱니마다 조금씩 다르게
+      band.Q.value = strong ? 1 : 1.4;
+      const amp = ctx.createGain();
+      amp.gain.setValueAtTime(strong ? .9 : .5, t);
+      amp.gain.exponentialRampToValueAtTime(.001, t + (strong ? .07 : .035));
+      src.connect(band).connect(amp).connect(ctx.destination);
+      src.start(t);
+      src.stop(t + .08);
+    };
+    // 어디든 손가락을 뗄 때 소리를 깨워 둔다
+    document.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') wake(); }, true);
+    document.addEventListener('touchend', wake, { capture: true, passive: true });
+    return { wake, play };
   })();
-  let hapticAt = 0;
-  const buzz = (ms, gap) => {
+  let tickAt = 0;
+  const tick = (strong, gap) => {
     const now = performance.now();
-    if (now - hapticAt < gap) return;                // 너무 촘촘하면 뭉개진다
-    hapticAt = now;
-    haptic(ms);
+    if (now - tickAt < gap) return;                  // 너무 촘촘하면 뭉개진다
+    tickAt = now;
+    if (clicker) { clicker.play(strong);  return; }
+    if (!canVibrate) return;
+    // 크롬은 화면을 한 번이라도 톡 누르기 전엔 진동을 막고 콘솔에 오류를 남긴다 — 그 전엔 부르지 않는다
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+    try { navigator.vibrate(strong ? REEL.stop : REEL.buzz); } catch (_) { /* 막혀 있으면 조용히 */ }
   };
+
+  /* 펼치기 유도 — 한 번도 펼쳐 보지 않았고 잠깐 가만히 있으면 손가락이 얼레를 톡톡 */
+  let everOpened = false, pokedAt = performance.now(), inviting = false;
+  const poke = () => { pokedAt = performance.now(); };
+  for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown'])
+    window.addEventListener(type, poke, { capture: true, passive: true });
 
   const drawKiteLine = (T, dt) => {
     reelTug = null;
@@ -1711,6 +1743,13 @@
        돌리고 있거나 끌고 있을 땐 쉰다 */
     const full = !S.open && !reelHold && !S.grab && flyTarget >= 1 && fly > .97;
     reelPulse = smooth(reelPulse, full && !reduce ? 1 : 0, .35, dt, 'reelPulse');
+    const quiet = (performance.now() - pokedAt) / 1000;          // 아무것도 안 만진 지 (초)
+    const invite = !everOpened && !S.open && S.sp === 0 && !reelHold && !S.grab
+                && quiet > (full ? REEL.inviteFull : REEL.invite);
+    if (invite !== inviting) {
+      inviting = invite;
+      reel.classList.toggle('invite', invite);
+    }
     if (reelPulse < 1e-3 && !full) reelPulse = 0;
     const beat = .5 - .5 * Math.cos(T * Math.PI * 2 / REEL.beat);
     const scale = 1 + REEL.pulse[0] * reelPulse * beat;
@@ -1814,6 +1853,7 @@
       const cx = c.left + c.width / 2, cy = c.top + c.height / 2;
       const px = e.clientX - cx, py = e.clientY - cy, r = Math.hypot(px, py);
       const now = performance.now();
+      if (clicker && e.pointerType !== 'mouse') clicker.wake();   // 아이폰이 받아 주면 이번부터 소리
       reelHold = {
         id: e.pointerId, touch: e.pointerType !== 'mouse',
         mode: r < c.width * REEL.size * REEL.grip ? 'move' : 'crank',
@@ -1855,8 +1895,8 @@
       if (!h.touch || !got) return;
       // 톱니가 하나 걸릴 때마다 톡, 끝까지 풀거나 감으면 묵직하게 한 번
       const tooth = Math.round(flyTarget * FLY.turns * REEL.teeth);
-      if (flyTarget === 0 || flyTarget === 1) buzz(REEL.stop, 0);
-      else if (tooth !== h.tooth) buzz(REEL.buzz, 32);
+      if (flyTarget === 0 || flyTarget === 1) tick(true, 0);
+      else if (tooth !== h.tooth) tick(false, 32);
       h.tooth = tooth;
     });
     const letGo = e => {
@@ -1892,6 +1932,7 @@
 
   const toggleTrain = () => {
     S.open = !S.open;
+    if (S.open) everOpened = true;                   // 한 번 펼쳐 봤으면 손가락 유도는 그만
     kiteToggle.setAttribute('aria-label', S.open ? '책 덮기' : '책 펼치기');
     if (reel) reel.setAttribute('aria-label', S.open ? '책 덮기' : '책 펼치기');
     if (!S.open) targetZoom = 1;
