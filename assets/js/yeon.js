@@ -841,6 +841,192 @@
       rise:  amp * free * .22 * Math.sin(ripple + .85) * u
     };
   };
+  /* 표지 천의 결 (표지 메시 셰이더의 surfaceAt() 과 같은 식, px).
+     펼칠수록(grow) 연살이 붙어 살 자리가 붙들리고 살 사이 칸이 부푼다.
+     접혀 있을 땐 grow 가 0 이라 예전 그대로 책 표지가 통째로 휜다. */
+  const COVER_BILLOW = .045;
+  const coverSurface = (u, v, cw) => {
+    const ph = u * 7 + v * 1.8 - cw.time * 2.8;
+    const arch = Math.sin(Math.PI * u), edge = (u - .5) * (u - .5);
+    const free = cw.grow > 0 ? sparFree(u, v, cw.aspect) : 1;
+    const held = 1 + (free - 1) * cw.grow;
+    const billow = cw.grow * free * COVER_BILLOW
+                 * (.75 + .25 * Math.sin(cw.time * 1.3 + v * 2)) * Math.min(cw.wind, 1.6);
+    return {
+      depth: cw.flex * cw.w * (arch * .10 + (.032 * arch + .18 * edge) * Math.sin(ph) * cw.wind * held
+                               - billow),
+      rise:  cw.flex * cw.w * .02 * (u - .5) * Math.cos(ph) * held
+    };
+  };
+  // 연살이 얼마나 나와 있는지 (0 ~ 1). 접힌 책엔 없고 펼치면서 자라난다
+  const sparGrow = () => smoothstep(.04, .4, S.sp);
+
+  /* 연살 3D — 대나무 살을 둥근 막대(원통)로 세워 종이 뒷면에 붙인다.
+     표지 메시와 포스터 메시가 같은 살 모양·같은 셰이더 조각을 쓴다.
+     살 자리 계산은 GLSL 과 위 JS(sparFree) 가 같은 식이다. */
+  const glNum = x => x.toFixed(5);
+  const KNOT = { r: 1.45, len: 5.6 };     // 매듭 반지름·길이 (살 굵기 단위)
+  const SPAR_GLSL = `
+        uniform mediump float aspect;
+        const float ROD = ${glNum(SPAR.rod)};
+        const float SPAR_TOP = ${glNum(SPAR.top)}, SPAR_BOTTOM = ${glNum(SPAR.bottom)};
+        float arcDist(vec2 p, vec2 c, vec2 r) {
+          vec2 q = (p - c) / r;
+          float k = max(length(q), 1e-3);
+          return (k - 1.) / max(length(q / r) / k, 1e-3);
+        }
+        vec3 sparDists(vec2 t) {            // (가운데살, 위 반달살, 아래 반달살), 연 폭 단위
+          vec2 p = (t - .5) * vec2(1., aspect);
+          float ax = .5 - ROD * 1.3;
+          return vec3(p.x,
+            arcDist(p, vec2(0., -.5*aspect), vec2(ax, SPAR_TOP*aspect)),
+            arcDist(p, vec2(0.,  .5*aspect), vec2(ax, SPAR_BOTTOM*aspect)));
+        }
+        // 이 자리의 천이 바람을 얼마나 받는지 — 살 위 0, 살에서 멀어지면 1
+        float sparFree(vec2 t) {
+          vec3 d = abs(sparDists(t));
+          float hold = ${glNum(SPAR.hold)};
+          return smoothstep(0., hold, d.x) * smoothstep(0., hold, d.y) * smoothstep(0., hold, d.z);
+        }
+        // 살이 종이에 드리운 그림자 (살보다 살짝 아래로, 넓고 흐리게)
+        float sparShadow(vec2 t) {
+          vec3 d = abs(sparDists(t - vec2(ROD * .8, ROD * 2.4) / vec2(1., aspect)));
+          vec3 g = exp(-(d * d) / (ROD * ROD * 10.24));
+          return max(max(g.x, g.y), g.z);
+        }`;
+
+  /* 살 한 줄 = 원통. 마디마다 둘레를 돌아가며 꼭짓점을 찍고, 양 끝은
+     반지름 0 인 고리로 막아 뚜껑을 씌운다.
+     꼭짓점 하나 = (살을 따라 0~1, 둘레 각, 어느 살, 끝 -1·0·+1)
+     어느 살 : 0 가운데살, 1 위 반달살, 2 아래 반달살, 3·4 위·아래 매듭 */
+  const SPAR_TUBE = (() => {
+    const around = 14, verts = [], idx = [];
+    for (const [which, along] of [[0, 8], [1, 44], [2, 44], [3, 6], [4, 6]]) {
+      const rings = [[0, -1]];
+      for (let s = 0; s <= along; s++) rings.push([s / along, 0]);
+      rings.push([1, 1]);
+      const base = verts.length / 4;
+      for (const [t, cap] of rings)
+        for (let a = 0; a <= around; a++) verts.push(t, a / around * Math.PI * 2, which, cap);
+      for (let r = 0; r < rings.length - 1; r++)
+        for (let a = 0; a < around; a++) {
+          const p = base + r * (around + 1) + a, q = p + around + 1;
+          idx.push(p, q, p + 1, p + 1, q, q + 1);
+        }
+    }
+    return { verts: new Float32Array(verts), idx: new Uint16Array(idx) };
+  })();
+
+  const linkProgram = (gl, vertex, fragment) => {
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
+    // 못 그리면 조용히 예전 방식(그림 한 장)으로 물러난다. 원인은 콘솔에 남긴다
+    if (!gl.isContextLost()) console.warn('yeon: shader', gl.getProgramInfoLog(program));
+    return null;
+  };
+
+  /* head 는 메시마다 다른 몫이다. 다음 넷을 GLSL 로 적어 넘긴다.
+       vec3 surfaceAt(vec2 uv) : 종이 위 그 자리 (메시 좌표, px)
+       float unitPx()          : 연 폭 한 단위가 몇 px 인지
+       vec4 project(vec3 m)    : 메시 좌표 → 화면 (gl_Position)
+       vec3 turn(vec3 n)       : 방향(법선) → 화면 방향 */
+  function makeSparTubes(gl, head) {
+    const vertex = `attribute vec4 spar;
+        uniform float grow, lift;          // grow : 살 굵기 0~1,  lift : 종이 면에서 더 띄울 px
+        varying vec3 tubeNormal;
+        varying vec2 tubeMark;
+        ${SPAR_GLSL}
+        ${head}
+        const float PI = 3.14159265;
+        const float GAP = .003;            // 종이와 살 사이 실틈 (연 폭 단위)
+        // 살 한가운데 줄의 자리 (uv)
+        vec2 axisAt(float which, float t) {
+          vec2 p;
+          if (which < .5) {
+            // 세로살 : 위아래 끝은 종이 가장자리에서 살 굵기만큼 들여 앞면으로 삐져나오지 않게
+            float y = .5*aspect - ROD;
+            p = vec2(0., mix(-y, y, t));
+          } else if (which < 2.5) {
+            // 반달살 : 위(아래) 두 모서리에서 내려와(올라와) 가운데에서 만난다
+            float dir = which < 1.5 ? 1. : -1.;
+            float r = (which < 1.5 ? SPAR_TOP : SPAR_BOTTOM) * aspect;
+            float lead = asin(min(ROD / r, 1.));
+            float a = mix(lead, PI - lead, t);
+            p = vec2((.5 - ROD*1.3)*cos(a), dir*(-.5*aspect + r*sin(a)));
+          } else {
+            float y0 = which < 3.5 ? (SPAR_TOP - .5)*aspect : (.5 - SPAR_BOTTOM)*aspect;
+            p = vec2(0., y0 + (t - .5)*ROD*${glNum(KNOT.len)});
+          }
+          return p / vec2(1., aspect) + .5;
+        }
+        void main() {
+          float t = spar.x, ang = spar.y, which = spar.z, cap = spar.w;
+          float knot = step(2.5, which);
+          float r = ROD * mix(1., ${glNum(KNOT.r)}, knot) * grow;
+          vec2 uv = axisAt(which, t);
+          float e = .003;
+          vec3 along = normalize(surfaceAt(axisAt(which, t + e)) - surfaceAt(axisAt(which, t - e)));
+          vec3 n = normalize(cross(surfaceAt(uv + vec2(e, 0.)) - surfaceAt(uv - vec2(e, 0.)),
+                                   surfaceAt(uv + vec2(0., e)) - surfaceAt(uv - vec2(0., e))));
+          vec3 side = normalize(cross(n, along));
+          float px = unitPx();
+          // 종이 뒷면에 닿아 붙어 있다 — 한가운데가 종이에서 (틈 + 반지름) 만큼 뒤
+          vec3 center = surfaceAt(uv) - n * (lift + (GAP + r) * px);
+          vec3 radial = cos(ang) * side - sin(ang) * n;
+          bool rim = abs(cap) < .5;
+          gl_Position = project(rim ? center + radial * r * px : center);
+          tubeNormal = turn(rim ? radial : along * cap);
+          tubeMark = vec2(which, t * ${glNum(KNOT.len)});
+        }`;
+    const fragment = `precision mediump float;
+        varying vec3 tubeNormal;
+        varying vec2 tubeMark;
+        void main() {
+          vec3 n = normalize(tubeNormal);
+          vec3 light = normalize(vec3(.62,-.24,.76));
+          vec3 halfway = normalize(light + vec3(0., 0., 1.));
+          float wrap = .5 + .5*dot(n, light);          // 그늘 쪽도 아주 깜깜하진 않게
+          float spec = pow(max(0., dot(n, halfway)), 28.);
+          vec3 col;
+          if (tubeMark.x > 2.5) {                      // 실로 감은 매듭 — 실 결이 가로로 돈다
+            float thread = .5 + .5*sin(tubeMark.y * 7.);
+            col = vec3(.93,.88,.76) * (.5 + .55*wrap) * (.8 + .2*thread) + spec*.15;
+          } else {                                     // 대나무 — 둥글게 윤이 난다
+            col = vec3(.80,.58,.26) * (.42 + .66*wrap) + vec3(1.,.92,.72) * spec * .5;
+          }
+          gl_FragColor = vec4(col, 1.);
+        }`;
+    const program = linkProgram(gl, vertex, fragment);
+    if (!program) return null;
+    const vbo = gl.createBuffer(), ibo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, SPAR_TUBE.verts, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, SPAR_TUBE.idx, gl.STATIC_DRAW);
+    const at = gl.getAttribLocation(program, 'spar');
+    const found = new Map();
+    const u = name => {
+      if (!found.has(name)) found.set(name, gl.getUniformLocation(program, name));
+      return found.get(name);
+    };
+    // set(u) 에서 이번에 쓸 uniform 을 채운다 (u('이름') 이 자리를 준다)
+    return set => {
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, 4, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      set(u);
+      gl.drawElements(gl.TRIANGLES, SPAR_TUBE.idx.length, gl.UNSIGNED_SHORT, 0);
+    };
+  }
 
 
   const cars = POSTERS.map((src, i) => {
@@ -867,7 +1053,6 @@
                    gx: 0, gy: 0, spinIn: 0, vIn: 0, out: 0 };
 
     if (bare) {
-      el.classList.add('car--back');
       train.appendChild(el);
       return { el, img, ribs: [], bare: true, x: 0, y: 0, z: 0, rotZ: 0,
                hov: 1, fx: 0, fy: 0, seed: i * 7.31, ...hand };
@@ -1599,10 +1784,6 @@
         `rotateZ(${blend(rz, c.rotZ)}deg) translateZ(${-(1 - spread) * (i + 1) * .15}px) ` +
         (outX || outY ? `translate(${outX}px, ${outY}px) ` : '') +
         (fan ? `translateY(${pivot}px) rotate(${fan}deg) translateY(${-pivot}px) ` : '') +
-        /* 뒤표지는 책의 뒷면이라 그림이 뒤쪽을 보고 선다. 줄에서는 종이
-           뒷면(흰 면)이 보이고, 손으로 돌리면 뒤표지 그림이 나온다.
-           접혀 있을 때도 같은 방향이라 펼치는 동안 따로 뒤집히지 않는다. */
-        (c.bare ? 'rotateY(180deg) ' : '') +
         `scale(${scale}, ${scaleY})`;
       // 투명도는 쓰지 않는다. 포스터는 맨 앞 연 뒤에 포개져 있다가
       // 그대로 날아 나오고, 접으면 그대로 뒤로 빨려 들어간다.
@@ -1617,13 +1798,13 @@
       const warp = (amp || coverWave) ? u => {
         let rise = 0, depth = 0, slope = 0;
         if (coverWave && spread < 1) {
-          const { flex, wind: cw, time: ct, w } = coverWave;
-          const ph = u * 7 + 1.8 - ct * 2.8;
-          const arch = Math.sin(Math.PI * u), edge = (u - .5) * (u - .5);
-          const f = (1 - spread) * flex;
-          rise  += f * w * .02 * (u - .5) * Math.cos(ph);
-          depth += f * w * (arch * .10 + (.032 * arch + .18 * edge) * Math.sin(ph) * cw);
-          slope += f * .02 * (Math.cos(ph) - 7 * (u - .5) * Math.sin(ph));
+          // 표지 메시와 같은 식 (펼치며 표지에 연살이 붙는 몫까지)
+          const k = 1 - spread, e = .01;
+          const here = coverSurface(u, 1, coverWave);
+          rise  += k * here.rise;
+          depth += k * here.depth;
+          slope += k * (coverSurface(u + e, 1, coverWave).rise
+                      - coverSurface(u - e, 1, coverWave).rise) / (2 * e * coverWave.w);
         }
         if (amp) {
           // 띠는 아래 모서리, 곧 아래 반달살 끝에 매달려 있어 거의 붙들려 있다
@@ -2034,61 +2215,72 @@
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl', { alpha: true, antialias: true });
     if (!gl) return;
-    const program = gl.createProgram();
-    const sources = [
-      [gl.VERTEX_SHADER, `attribute vec3 vertex;
-        uniform float halfThickness;
+    /* 표지 천의 모양. 연살 원통도 이 함수로 종이 위 자리를 찾는다.
+       coverSurface() (JS, 띠가 같이 타는 식) 와 같은 식이다. */
+    const head = `
         uniform mat4 rotation;
         uniform vec2 size;
-        uniform float time, flex, wind;
-        varying vec2 ink;
-        varying vec3 surfaceNormal;
-        void main() {
-          vec2 uv = vertex.xy;
+        uniform float time, flex, wind, sparOn;
+        vec3 surfaceAt(vec2 uv) {
           float u = uv.x, v = uv.y;
           float arch = sin(3.14159*u);
           float phase = u*7.0 + v*1.8 - time*2.8;
           float edge = (u-.5)*(u-.5);
-          float depth = arch*.10 + (.032*arch+.18*edge)*sin(phase)*wind;
-          float slope = .314159*cos(3.14159*u) +
-            wind*((.10053*cos(3.14159*u)+.36*(u-.5))*sin(phase)
-              + 7.0*(.032*arch+.18*edge)*cos(phase));
+          // 펼쳐 연살이 붙으면 살 자리는 붙들리고 살 사이 칸만 펄럭이며 부푼다
+          float free = sparFree(uv);
+          float held = mix(1., free, sparOn);
+          float billow = sparOn * free * ${glNum(COVER_BILLOW)}
+                       * (.75 + .25*sin(time*1.3 + v*2.)) * min(wind, 1.6);
+          float depth = arch*.10 + (.032*arch+.18*edge)*sin(phase)*wind*held - billow;
           vec3 point = vec3((uv-.5)*size, flex*size.x*depth);
-          point.y += flex*size.x*.02*(u-.5)*cos(phase);
-          float verticalSlope = (.032*arch+.18*edge)*1.8*cos(phase)*wind*size.x/size.y;
-          vec3 normal = normalize(vec3(-flex*slope,-flex*verticalSlope,1.));
-          point += vertex.z*halfThickness*normal;
-          vec3 posed = (rotation*vec4(point, 0.)).xyz;
-          float perspective = 1.0 - posed.z/1500.0;
-          gl_Position = vec4(posed.x/size.x, -posed.y/size.y, -posed.z/1000., perspective);
-          ink = uv;
-          surfaceNormal = mat3(rotation)*normal;
-        }`],
-      [gl.FRAGMENT_SHADER, `precision mediump float;
-        uniform sampler2D frontInk, backInk;
-        uniform float spread, sideWall;
+          point.y += flex*size.x*.02*(u-.5)*cos(phase)*held;
+          return point;
+        }
+        float unitPx() { return size.x; }
+        vec4 project(vec3 m) {
+          vec3 posed = (rotation*vec4(m, 0.)).xyz;
+          return vec4(posed.x/size.x, -posed.y/size.y, -posed.z/1000., 1.0 - posed.z/1500.0);
+        }
+        vec3 turn(vec3 n) { return mat3(rotation)*n; }`;
+    const program = linkProgram(gl,
+      `attribute vec3 vertex;
+        uniform float halfThickness;
         varying vec2 ink;
         varying vec3 surfaceNormal;
+        ${SPAR_GLSL}
+        ${head}
+        void main() {
+          vec2 uv = vertex.xy;
+          float e = 1./96.;
+          vec3 point = surfaceAt(uv);
+          vec3 normal = normalize(cross(surfaceAt(uv + vec2(e,0.)) - surfaceAt(uv - vec2(e,0.)),
+                                        surfaceAt(uv + vec2(0.,e)) - surfaceAt(uv - vec2(0.,e))));
+          point += vertex.z*halfThickness*normal;
+          gl_Position = project(point);
+          ink = uv;
+          surfaceNormal = turn(normal);
+        }`,
+      `precision mediump float;
+        uniform sampler2D frontInk, backInk;
+        uniform float spread, sideWall, shadowOn;
+        varying vec2 ink;
+        varying vec3 surfaceNormal;
+        ${SPAR_GLSL}
         void main() {
           vec4 color = gl_FrontFacing ? texture2D(frontInk,ink)
             : mix(texture2D(backInk,vec2(1.-ink.x,ink.y)),vec4(1.),spread);
           vec3 paper = mix(vec3(1.),color.rgb,color.a);
+          // 펼친 표지 뒷면에는 연살이 붙어 그림자가 진다
+          if (!gl_FrontFacing) paper *= 1. - .16 * shadowOn * sparShadow(ink);
           vec3 normal = normalize(surfaceNormal) * (gl_FrontFacing ? 1.0 : -1.0);
           vec3 light = normalize(vec3(.62,-.24,.76));
           float diffuse = max(0.0,dot(normal,light));
           float shade = .72 + .35*diffuse;
           gl_FragColor = vec4(mix(paper,vec3(.88,.875,.86),sideWall)*shade,1.);
-        }`]
-    ];
-    for (const [kind, source] of sources) {
-      const shader = gl.createShader(kind);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+        }`);
+    if (!program) return;
     gl.useProgram(program);
+    const tubes = makeSparTubes(gl, head);
     const cols = 48, rows = 16, coords = [], indices = [];
     const layerSize = (rows + 1) * (cols + 1);
     for (const layer of [0, 1]) {
@@ -2114,14 +2306,14 @@
       joinEdge(left, left+cols+1);
       joinEdge(right, right+cols+1);
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    const coverVBO = gl.createBuffer(), coverIBO = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, coverVBO);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(coords), gl.STATIC_DRAW);
     const uv = gl.getAttribLocation(program,'vertex');
-    gl.enableVertexAttribArray(uv);
-    gl.vertexAttribPointer(uv,3,gl.FLOAT,false,0,0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, coverIBO);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
-    const uniforms = Object.fromEntries(['rotation','size','time','flex','wind','spread','sideWall','halfThickness'].map(
+    const uniforms = Object.fromEntries(['rotation','size','time','flex','wind','spread','sideWall',
+      'halfThickness','aspect','sparOn','shadowOn'].map(
       name => [name, gl.getUniformLocation(program,name)]));
     let loaded = 0;
     for (const [unit, file] of ['bookcover.svg','backcover.svg'].entries()) {
@@ -2136,6 +2328,7 @@
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        gl.useProgram(program);          // 연살 쪽 프로그램이 켜져 있을 수 있다
         gl.uniform1i(gl.getUniformLocation(program,unit ? 'backInk':'frontInk'),unit);
         loaded++;
       };
@@ -2164,14 +2357,26 @@
       canvas.style.transform = `rotateZ(${-rz}deg) rotateY(${-ry}deg) rotateX(${-rx}deg)`;
       const matrix = new DOMMatrix().rotateAxisAngle(1,0,0,rx)
         .rotateAxisAngle(0,1,0,ry).rotateAxisAngle(0,0,1,rz);
-      gl.uniformMatrix4fv(uniforms.rotation,false,matrix.toFloat32Array());
+      const rotation = matrix.toFloat32Array();
+      const grow = sparGrow();
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, coverVBO);
+      gl.enableVertexAttribArray(uv);
+      gl.vertexAttribPointer(uv,3,gl.FLOAT,false,0,0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, coverIBO);
+      gl.uniformMatrix4fv(uniforms.rotation,false,rotation);
       gl.uniform2f(uniforms.size,w,h);
       gl.uniform1f(uniforms.time,time);
       gl.uniform1f(uniforms.flex,flex);
       /* 1.4 에서 자르고 있어서 아무리 센 바람이 불어도 천은 거기까지만
          펄럭였다. 넉넉히 열어 둬야 바람 세기가 천에 드러난다. */
-      gl.uniform1f(uniforms.wind, Math.min(2.8, wind));
-      coverWave = { flex, wind: Math.min(2.8, wind), time, w };   // 띠가 같이 타도록
+      const windNow = Math.min(2.8, wind);
+      gl.uniform1f(uniforms.wind, windNow);
+      gl.uniform1f(uniforms.aspect, h / w);
+      gl.uniform1f(uniforms.sparOn, grow);
+      gl.uniform1f(uniforms.shadowOn, grow);
+      // 띠가 같이 타도록 (coverSurface)
+      coverWave = { flex, wind: windNow, time, w, aspect: h / w, grow };
       gl.uniform1f(uniforms.spread,Math.min(1,S.sp*6));
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       /* 책은 부피감 없이 종이 한 장이다. 다만 두께가 딱 0 이면 앞표지와
@@ -2182,6 +2387,20 @@
       gl.uniform1f(uniforms.halfThickness, w * .002);
       gl.uniform1f(uniforms.sideWall, 0);
       gl.drawElements(gl.TRIANGLES,surfaceCount,gl.UNSIGNED_SHORT,0);
+      /* 펼친 표지에도 다른 연들처럼 뒷면에 연살이 붙는다.
+         뒤표지 면(halfThickness)보다 뒤에 붙인다. */
+      if (tubes && grow > .001)
+        tubes(u => {
+          gl.uniformMatrix4fv(u('rotation'), false, rotation);
+          gl.uniform2f(u('size'), w, h);
+          gl.uniform1f(u('time'), time);
+          gl.uniform1f(u('flex'), flex);
+          gl.uniform1f(u('wind'), windNow);
+          gl.uniform1f(u('sparOn'), grow);
+          gl.uniform1f(u('aspect'), h / w);
+          gl.uniform1f(u('grow'), grow);
+          gl.uniform1f(u('lift'), w * .002);
+        });
     };
   }
   const bendCover = !reduce && makeCoverMesh();
@@ -2198,45 +2417,40 @@
   // uploaded only when its source or display dimensions change.
   function makeTrainMesh() {
     const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: false });
+    /* 깊이 버퍼는 연살 원통과 제 종이 사이 앞뒤를 가리는 데만 쓴다.
+       연끼리의 앞뒤는 예전처럼 뒤 칸부터 그려 덮는 순서로 정한다
+       (칸마다 깊이를 비우고 그린다). */
+    const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true });
     if (!gl) return;
-    const program = gl.createProgram();
-    /* 연살 자리 (SPAR 와 같은 값). 좌표는 연 폭 단위, 한가운데가 원점.
-       aspect 는 두 셰이더가 같이 쓰므로 정밀도를 똑같이 적어 둔다
-       (WebGL1 은 같은 이름의 uniform 정밀도가 다르면 연결이 안 된다). */
-    const num = x => x.toFixed(5);
-    const sparGLSL = `
-        uniform mediump float aspect;
-        float arcDist(vec2 p, vec2 c, vec2 r) {
-          vec2 q = (p - c) / r;
-          float k = max(length(q), 1e-3);
-          return (k - 1.) / max(length(q / r) / k, 1e-3);
-        }
-        vec3 sparDists(vec2 t) {            // (가운데살, 위 반달살, 아래 반달살)
-          vec2 p = (t - .5) * vec2(1., aspect);
-          float ax = .5 - ${num(SPAR.rod * 1.3)};
-          return vec3(p.x,
-            arcDist(p, vec2(0., -.5*aspect), vec2(ax, ${num(SPAR.top)}*aspect)),
-            arcDist(p, vec2(0.,  .5*aspect), vec2(ax, ${num(SPAR.bottom)}*aspect)));
-        }`;
-    const shaders = [
-      [gl.VERTEX_SHADER, `attribute vec2 uv;
+    // 포스터 한 장의 자리와 화면으로 옮기는 식. 연살 원통도 같이 쓴다
+    const head = `
         uniform mat4 pose;
         uniform vec2 sheet, viewportSize, origin;
+        // 살 자리에서는 천이 붙들려 결이 0 이므로 평평한 종이 위에 붙인다
+        vec3 surfaceAt(vec2 uv) { return vec3((uv - .5) * sheet, 0.); }
+        float unitPx() { return sheet.x; }
+        vec4 project(vec3 m) {
+          vec3 point = (pose * vec4(m, 1.)).xyz;
+          float w = 1.0 - point.z / 1500.0;
+          vec2 projected = (point.xy - origin) + origin*w;
+          return vec4(projected.x*2.0/viewportSize.x, -projected.y*2.0/viewportSize.y,
+                      -point.z/6000.*w, w);
+        }
+        vec3 turn(vec3 n) { return normalize(mat3(pose) * n); }`;
+    const program = linkProgram(gl,
+      `attribute vec2 uv;
         uniform float phase, amplitude;
         varying vec2 ink;
         varying float shade, shadeBack;
-        ${sparGLSL}
+        ${SPAR_GLSL}
+        ${head}
         /* 천의 결 — pageWave() 와 같은 식. 살이 붙은 자리는 붙들려 있고
            살 사이 칸만 펄럭이며 바람에 뒤로 부푼다. (x: 깊이, y: 위아래로 밀림) */
         vec2 wave(vec2 t) {
-          vec3 d = abs(sparDists(t));
-          float hold = ${num(SPAR.hold)};
-          float free = smoothstep(0., hold, d.x) * smoothstep(0., hold, d.y)
-                     * smoothstep(0., hold, d.z);
+          float free = sparFree(t);
           float ripple = t.x*8.5 + t.y*1.8 - phase;
           float breathe = .75 + .25*sin(phase*.45 + t.y*2.);
-          return amplitude * free * vec2((.45 + .55*t.x)*sin(ripple) - ${num(SPAR.billow)}*breathe,
+          return amplitude * free * vec2((.45 + .55*t.x)*sin(ripple) - ${glNum(SPAR.billow)}*breathe,
                                           .22*sin(ripple + .85)*t.x);
         }
         void main() {
@@ -2244,77 +2458,35 @@
           float e = 1./48.;
           float slopeX = (wave(uv + vec2(e,0.)).x - wave(uv - vec2(e,0.)).x) / (2.*e*sheet.x);
           float slopeY = (wave(uv + vec2(0.,e)).x - wave(uv - vec2(0.,e)).x) / (2.*e*sheet.y);
-          vec3 point = (pose * vec4((uv-.5)*sheet + vec2(0.,here.y),here.x,1.)).xyz;
-          float w = 1.0 - point.z / 1500.0;
-          vec2 projected = (point.xy - origin) + origin*w;
-          gl_Position = vec4(projected.x*2.0/viewportSize.x,
-                            -projected.y*2.0/viewportSize.y,0.,w);
+          gl_Position = project(vec3((uv-.5)*sheet + vec2(0.,here.y), here.x));
           ink = uv;
-          vec3 normal = normalize(mat3(pose)*vec3(-slopeX,-slopeY,1.));
+          vec3 normal = turn(vec3(-slopeX,-slopeY,1.));
           vec3 light = normalize(vec3(.62,-.24,.76));
           shade = .74 + .32*max(0.,dot(normal,light));
           shadeBack = .74 + .32*max(0.,dot(-normal,light));   // 뒤집혔을 때 보이는 면
-        }`],
-      [gl.FRAGMENT_SHADER, `precision mediump float;
+        }`,
+      `precision mediump float;
         uniform sampler2D artwork;
+        uniform float shadowOn;
         varying vec2 ink;
         varying float shade, shadeBack;
-        ${sparGLSL}
-        const float ROD = ${num(SPAR.rod)};
-        const float AA = .0035;              // 가장자리를 부드럽게 (연 폭 단위, 1px 남짓)
-        /* 대나무 살 한 줄. s = 살 한가운데에서 잰 거리(부호 있음).
-           둥근 막대라 가운데가 밝고 가장자리가 어둡고, 위쪽에 결 따라 윤이 난다 */
-        vec4 rod(float s) {
-          float t = clamp(s / ROD, -1., 1.);
-          float cover = 1. - smoothstep(ROD - AA, ROD + AA, abs(s));
-          float bulge = sqrt(1. - t*t);
-          vec3 col = mix(vec3(.55,.36,.12), vec3(.85,.64,.30), bulge);
-          col += vec3(.30,.26,.16) * exp(-pow((t + .35) / .22, 2.));
-          return vec4(col, cover);
-        }
-        /* 살이 엇갈리는 자리를 실로 감은 매듭 */
-        vec4 knot(vec2 p, float y0) {
-          vec2 h = vec2(ROD * 1.7, ROD * 2.8);
-          vec2 q = abs(vec2(p.x, p.y - y0)) - h;
-          float cover = 1. - smoothstep(-AA, AA, max(q.x, q.y));
-          float t = clamp(p.x / h.x, -1., 1.);
-          float thread = .5 + .5*sin((p.y - y0) / ROD * 7.);
-          vec3 col = mix(vec3(.80,.74,.60), vec3(.95,.91,.80), sqrt(1. - t*t) * (.55 + .45*thread));
-          return vec4(col, cover);
-        }
+        ${SPAR_GLSL}
         void main() {
           vec4 color = texture2D(artwork,ink);
           vec3 paper = mix(vec3(1.),color.rgb,color.a);
           float lit = shade;
           if (!gl_FrontFacing) {
-            // 뒷면 : 흰 종이 너머로 그림이 아주 옅게 비치고, 그 위에 연살이 붙어 있다
+            // 뒷면 : 흰 종이 너머로 그림이 아주 옅게 비치고, 붙은 연살이 그림자를 드리운다
             paper = mix(vec3(.975,.97,.955), paper, .16);
+            paper *= 1. - .16 * shadowOn * sparShadow(ink);
             lit = shadeBack;
-            // 살이 종이에 드리운 그림자 (살보다 살짝 아래로, 넓고 흐리게)
-            vec3 sd = abs(sparDists(ink - vec2(ROD * .8, ROD * 2.4) / vec2(1., aspect)));
-            float sh = max(max(exp(-pow(sd.x / (ROD * 3.2), 2.)), exp(-pow(sd.y / (ROD * 3.2), 2.))),
-                           exp(-pow(sd.z / (ROD * 3.2), 2.)));
-            paper *= 1. - .16 * sh;
-            vec3 s = sparDists(ink);
-            vec4 r = rod(s.y);  paper = mix(paper, r.rgb, r.a);
-            r = rod(s.z);       paper = mix(paper, r.rgb, r.a);
-            r = rod(s.x);       paper = mix(paper, r.rgb, r.a);
-            vec2 p = (ink - .5) * vec2(1., aspect);
-            r = knot(p, (${num(SPAR.top)} - .5) * aspect);     paper = mix(paper, r.rgb, r.a);
-            r = knot(p, (.5 - ${num(SPAR.bottom)}) * aspect);  paper = mix(paper, r.rgb, r.a);
           }
           gl_FragColor = vec4(paper*lit,1.);
-        }`]
-    ];
-    for (const [type, source] of shaders) {
-      const shader = gl.createShader(type);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+        }`);
+    if (!program) return;
     gl.useProgram(program);
+    const tubes = makeSparTubes(gl, head);
+    gl.enable(gl.DEPTH_TEST);
 
     // 살이 붙든 자리와 부푼 칸이 또렷이 갈리도록 결을 촘촘히 나눈다
     const columns = 30, rows = 42;
@@ -2327,14 +2499,14 @@
         triangles.push(a, b, a + 1, a + 1, b, b + 1);
       }
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    const pageVBO = gl.createBuffer(), pageIBO = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, pageVBO);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
     const uv = gl.getAttribLocation(program, 'uv');
-    gl.enableVertexAttribArray(uv);
-    gl.vertexAttribPointer(uv, 2, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pageIBO);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triangles), gl.STATIC_DRAW);
-    const uniforms = Object.fromEntries(['pose', 'sheet', 'viewportSize', 'origin', 'phase', 'amplitude', 'aspect']
+    const uniforms = Object.fromEntries(['pose', 'sheet', 'viewportSize', 'origin', 'phase', 'amplitude',
+                                         'aspect', 'shadowOn']
       .map(name => [name, gl.getUniformLocation(program, name)]));
     const pages = cars.map(car => ({ car, texture: gl.createTexture(), revision: 0 }));
     canvas.className = 'train-mesh';
@@ -2351,6 +2523,7 @@
 
       const density = Math.min(1.25, window.devicePixelRatio || 1);
       const width = Math.round(vw * density), height = Math.round(vh * density);
+      gl.useProgram(program);
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -2360,10 +2533,18 @@
         gl.uniform2f(uniforms.viewportSize, vw, vh);
       }
       gl.uniform2f(uniforms.origin, 0, -vh * .08);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      const grow = sparGrow();
+      gl.uniform1f(uniforms.shadowOn, grow);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       // Paint the back cover first so lower-numbered pages always overlap it.
       for (let i = pages.length - 1; i >= 0; i--) {
         const page = pages[i], { car } = page, { sheet } = car;
+        gl.clear(gl.DEPTH_BUFFER_BIT);            // 앞 칸은 뒤 칸을 늘 덮는다
+        gl.useProgram(program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, pageVBO);
+        gl.enableVertexAttribArray(uv);
+        gl.vertexAttribPointer(uv, 2, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pageIBO);
         gl.bindTexture(gl.TEXTURE_2D, page.texture);
         if (sheet.revision !== page.revision) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet.off);
@@ -2373,13 +2554,25 @@
           page.revision = sheet.revision;
         }
         const y = (sheet.h - kite.offsetHeight) / 2;
-        const pose = new DOMMatrix().translate(0, y).multiply(new DOMMatrix(car.el.style.transform));
-        gl.uniformMatrix4fv(uniforms.pose, false, pose.toFloat32Array());
+        const pose = new DOMMatrix().translate(0, y).multiply(new DOMMatrix(car.el.style.transform))
+          .toFloat32Array();
+        gl.uniformMatrix4fv(uniforms.pose, false, pose);
         gl.uniform2f(uniforms.sheet, sheet.w, sheet.h);
         gl.uniform1f(uniforms.aspect, sheet.h / sheet.w);
         gl.uniform1f(uniforms.phase, time * 3 + car.seed);
         gl.uniform1f(uniforms.amplitude, sheet.w * .061 * power * Math.min(1, S.sp * 2));
         gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_SHORT, 0);
+        // 그 뒷면에 붙은 연살 (앞면이 보이면 종이에 가려진다)
+        if (tubes && grow > .001)
+          tubes(u => {
+            gl.uniformMatrix4fv(u('pose'), false, pose);
+            gl.uniform2f(u('sheet'), sheet.w, sheet.h);
+            gl.uniform2f(u('viewportSize'), vw, vh);
+            gl.uniform2f(u('origin'), 0, -vh * .08);
+            gl.uniform1f(u('aspect'), sheet.h / sheet.w);
+            gl.uniform1f(u('grow'), grow);
+            gl.uniform1f(u('lift'), 0);
+          });
       }
       return true;
     };
