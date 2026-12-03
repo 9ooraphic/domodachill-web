@@ -391,6 +391,9 @@
   const windOf = w => (w ? clamp(0.45 + (w.wind || 0) / 19, 0.45, 2.6) : 1);
 
   let windGain = 1, windWant = 1;
+  /* 천의 시계 — 바람이 셀수록 빨리 간다. 시간에 곱하지 않고 쌓아 가야
+     바람이 바뀔 때 결이 툭 튀지 않는다. */
+  let clothClock = 0;
   if (!reduce) {
     /* 이미 받아 둔 날씨가 있으면 그걸로 시작한다 (불러오는 순서와 무관하게) */
     if (window.WEATHER && window.WEATHER.now()) {
@@ -810,9 +813,8 @@
        rod        : 살 굵기의 절반
        hold       : 살이 천을 붙드는 거리. 살 위에선 천이 움직이지 않고,
                     이만큼 떨어지면 바람을 다 받는다
-       billow     : 살 사이 칸이 바람에 뒤로 부푸는 정도 (결의 세기 대비)
-     천이 휘는 식은 메시(셰이더)와 띠(pageWave)가 똑같이 쓴다. */
-  const SPAR = { top: .26, bottom: .30, rod: .0105, hold: .2, billow: .5 };
+     천이 휘는 식(CLOTH)은 메시(셰이더)와 띠(pageWave)가 똑같이 쓴다. */
+  const SPAR = { top: .26, bottom: .30, rod: .0105, hold: .2 };
   const smoothstep = (a, b, x) => {
     const t = clamp((x - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
@@ -830,32 +832,65 @@
          * smoothstep(0, SPAR.hold, Math.abs(arcDist(px, py, 0, -.5 * aspect, ax, SPAR.top * aspect)))
          * smoothstep(0, SPAR.hold, Math.abs(arcDist(px, py, 0, .5 * aspect, ax, SPAR.bottom * aspect)));
   };
-  /* 포스터 천의 결 (메시 셰이더의 wave() 와 같은 식). ph = T * 3 + seed.
-     살이 붙은 자리는 붙들려 가만히 있고, 살 사이 칸만 펄럭이며 뒤로 부푼다. */
-  const pageWave = (u, v, ph, amp, aspect) => {
-    const free = sparFree(u, v, aspect);
-    const ripple = u * 8.5 + v * 1.8 - ph;
-    const breathe = .75 + .25 * Math.sin(ph * .45 + v * 2);
+  /* 천의 결 — 연살에 매달린 천이 바람에 펄럭이는 모양 (결의 세기 단위).
+     포스터 메시·표지 메시 셰이더(CLOTH_GLSL)와 띠(pageWave·coverSurface)가 같은 식을 쓴다.
+       살 위 천은 붙들려 꼼짝 않는다 (sparFree).
+       살에서 멀어질수록 크게 흔들린다 (reach) — 가운데살에서 가장 먼
+       양옆 가장자리가 살에 매달린 채 제일 크게 펄럭인다.
+       물결은 가운데살에서 양옆 가장자리로 흘러 나간다. 큰 물결(swell) 위에
+       잔물결(chop)과 가장자리를 훑는 떨림(snap)이 얹힌다. 잔물결과 떨림은
+       바람이 셀수록(gust 0 ~ 1) 커진다.
+       살 사이 칸은 바람을 받아 뒤로 부푼다 (billow).
+       펄럭이는 가장자리는 옆으로도 오므라들었다 풀렸다 한다 (shift) —
+       정면에서 봐도 천의 윤곽이 흔들려 보이도록.
+     ph 는 천의 시계(clothClock) * 3 + 연마다 다른 seed. */
+  const CLOTH = { reach: 1.8, billow: .55, chop: .3, snap: .4 };
+  const clothWave = (u, v, ph, gust, aspect) => {
+    const px = u - .5, py = (v - .5) * aspect, ax = .5 - SPAR.rod * 1.3;
+    const dx = Math.abs(px);
+    const dt = Math.abs(arcDist(px, py, 0, -.5 * aspect, ax, SPAR.top * aspect));
+    const db = Math.abs(arcDist(px, py, 0, .5 * aspect, ax, SPAR.bottom * aspect));
+    const free = smoothstep(0, SPAR.hold, dx) * smoothstep(0, SPAR.hold, dt) * smoothstep(0, SPAR.hold, db);
+    const hang = free * (.5 + CLOTH.reach * Math.min(dx, dt, db, .4));
+    const side = px < 0 ? -1 : 1, outer = dx * 2;
+    const swell = dx * 9 + v * 1.6 - ph + side * .9;
+    const chop = Math.sin(dx * 15 - v * 5 - ph * 1.8 + side * 2.3);
+    const snap = Math.sin(dx * 26 + v * 10 - ph * 3.1) * (.55 + .45 * Math.sin(ph * .53 + v * 2.7 + side));
+    const breathe = .7 + .3 * Math.sin(ph * .41 + v * 2 + side * .6);
+    const flap = (.4 + .7 * outer) * (Math.sin(swell) + CLOTH.chop * (.6 + .9 * gust) * chop)
+               + CLOTH.snap * gust * outer * snap;
     return {
-      depth: amp * free * ((.45 + .55 * u) * Math.sin(ripple) - SPAR.billow * breathe),
-      rise:  amp * free * .22 * Math.sin(ripple + .85) * u
+      depth: hang * flap - CLOTH.billow * free * breathe,
+      rise:  hang * outer * (.2 * Math.sin(swell + .85) + .05 * gust * snap),
+      shift: side * hang * outer * (.22 * Math.sin(swell + 1.7) - .06)
     };
   };
+  // 포스터 천의 결 (px) — 메시 셰이더의 wave() 와 같은 식
+  const pageWave = (u, v, ph, amp, gust, aspect) => {
+    const c = clothWave(u, v, ph, gust, aspect);
+    return { depth: amp * c.depth, rise: amp * c.rise };
+  };
+  /* 바람 세기 → 천이 펄럭이는 세기(power)와 거센 정도(gust 0 ~ 1).
+     포스터 메시·표지 메시·띠가 모두 같은 프레임의 같은 값을 쓴다.
+       잔잔(0km/h)   power ≈ 0.5
+       보통(6~12km/h) power ≈ 1.0 ~ 1.3
+       셈(25km/h)    power ≈ 2.7
+       거셈(35km/h↑) power → 3.3 */
+  const clothPower = (wind, level) => Math.min(3.3, (.45 + 1.05 * wind) * (.7 + 1.05 * level));
+  const clothGust = wind => clamp((wind - .35) / 1.6, 0, 1);
   /* 표지 천의 결 (표지 메시 셰이더의 surfaceAt() 과 같은 식, px).
-     연살(grow)이 붙어 있으면 살 자리가 붙들리고 살 사이 칸이 부푼다.
-     grow 가 0 이면 책 표지가 통째로 휜다. 지금 표지는 늘 grow 1 이다. */
-  const COVER_BILLOW = .045;
+     책 표지가 통째로 휘는 몫 위에, 연살(grow)이 붙어 있으면 살에 매달린
+     천의 결(cloth px)이 얹힌다. 지금 표지는 늘 grow 1 이다. */
   const coverSurface = (u, v, cw) => {
     const ph = u * 7 + v * 1.8 - cw.time * 2.8;
     const arch = Math.sin(Math.PI * u), edge = (u - .5) * (u - .5);
     const free = cw.grow > 0 ? sparFree(u, v, cw.aspect) : 1;
     const held = 1 + (free - 1) * cw.grow;
-    const billow = cw.grow * free * COVER_BILLOW
-                 * (.75 + .25 * Math.sin(cw.time * 1.3 + v * 2)) * Math.min(cw.wind, 1.6);
+    const c = cw.grow > 0 ? clothWave(u, v, cw.phase, cw.gust, cw.aspect) : { depth: 0, rise: 0 };
     return {
-      depth: cw.flex * cw.w * (arch * .10 + (.032 * arch + .18 * edge) * Math.sin(ph) * cw.wind * held
-                               - billow),
-      rise:  cw.flex * cw.w * .02 * (u - .5) * Math.cos(ph) * held
+      depth: cw.flex * cw.w * (arch * .10 + (.032 * arch + .18 * edge) * Math.sin(ph) * cw.wind * held)
+           + cw.grow * cw.cloth * c.depth,
+      rise:  cw.flex * cw.w * .02 * (u - .5) * Math.cos(ph) * held + cw.grow * cw.cloth * c.rise
     };
   };
   /* 뒤 연(포스터)의 연살이 얼마나 나와 있는지 (0 ~ 1). 접힌 책 안에선 없고
@@ -894,6 +929,25 @@
           vec3 d = abs(sparDists(t - vec2(ROD * .8, ROD * 2.4) / vec2(1., aspect)));
           vec3 g = exp(-(d * d) / (ROD * ROD * 10.24));
           return max(max(g.x, g.y), g.z);
+        }`;
+  // 천의 결 — clothWave() (JS) 와 같은 식. SPAR_GLSL 뒤에 붙인다.
+  // (x: 깊이, y: 위아래로 밀림, z: 옆으로 밀림)
+  const CLOTH_GLSL = `
+        vec3 clothWave(vec2 t, float ph, float gust) {
+          vec3 d = abs(sparDists(t));
+          float free = sparFree(t);
+          float hang = free * (.5 + ${glNum(CLOTH.reach)} * min(min(d.x, min(d.y, d.z)), .4));
+          float side = t.x < .5 ? -1. : 1.;
+          float outer = d.x * 2.;
+          float swell = d.x*9. + t.y*1.6 - ph + side*.9;
+          float chop = sin(d.x*15. - t.y*5. - ph*1.8 + side*2.3);
+          float snap = sin(d.x*26. + t.y*10. - ph*3.1) * (.55 + .45*sin(ph*.53 + t.y*2.7 + side));
+          float breathe = .7 + .3*sin(ph*.41 + t.y*2. + side*.6);
+          float flap = (.4 + .7*outer) * (sin(swell) + ${glNum(CLOTH.chop)}*(.6 + .9*gust)*chop)
+                     + ${glNum(CLOTH.snap)} * gust * outer * snap;
+          return vec3(hang*flap - ${glNum(CLOTH.billow)}*free*breathe,
+                      hang*outer*(.2*sin(swell + .85) + .05*gust*snap),
+                      side*hang*outer*(.22*sin(swell + 1.7) - .06));
         }`;
 
   /* 살 한 줄 = 원통. 마디마다 둘레를 돌아가며 꼭짓점을 찍고, 양 끝은
@@ -1589,7 +1643,7 @@
     /* 포스터를 그리는 메시가 쓰는 것과 똑같은 결의 세기. 같은 프레임의
        같은 T·wind 로 다시 구하므로 값이 어긋날 일이 없다. */
     const meshOn = train.classList.contains('has-mesh');
-    const wavePower = Math.min(2.55, (.55 + .75 * wind) * .9 * (.5 + .8 * gustLevel));
+    const wavePower = clothPower(wind, gustLevel), waveGust = clothGust(wind);
 
     let px = hx, py = hy, psx = 0, psy = 0, pw = 1;   // pw : 앞 칸의 원근 배율
 
@@ -1838,10 +1892,10 @@
         }
         if (amp) {
           // 띠는 아래 모서리, 곧 아래 반달살 끝에 매달려 있어 거의 붙들려 있다
-          const ph = T * 3 + c.seed, aspect = c.sheet.h / sheetW, e = .01;
-          const here = pageWave(u, 1, ph, amp, aspect);
-          const riseL = pageWave(u - e, 1, ph, amp, aspect).rise;
-          const riseR = pageWave(u + e, 1, ph, amp, aspect).rise;
+          const ph = clothClock * 3 + c.seed, aspect = c.sheet.h / sheetW, e = .01;
+          const here = pageWave(u, 1, ph, amp, waveGust, aspect);
+          const riseL = pageWave(u - e, 1, ph, amp, waveGust, aspect).rise;
+          const riseR = pageWave(u + e, 1, ph, amp, waveGust, aspect).rise;
           rise  += spread * here.rise;
           depth += spread * here.depth;
           slope += spread * (riseR - riseL) / (2 * e * sheetW);
@@ -2250,20 +2304,20 @@
     const head = `
         uniform mat4 rotation;
         uniform vec2 size;
-        uniform float time, flex, wind, sparOn;
+        uniform float time, flex, wind, sparOn, cloth, clothPhase, gust;
+        ${CLOTH_GLSL}
         vec3 surfaceAt(vec2 uv) {
           float u = uv.x, v = uv.y;
           float arch = sin(3.14159*u);
           float phase = u*7.0 + v*1.8 - time*2.8;
           float edge = (u-.5)*(u-.5);
-          // 펼쳐 연살이 붙으면 살 자리는 붙들리고 살 사이 칸만 펄럭이며 부푼다
+          // 연살이 붙어 있으면 살 자리는 붙들리고, 살에 매달린 천이 펄럭이며 부푼다
           float free = sparFree(uv);
           float held = mix(1., free, sparOn);
-          float billow = sparOn * free * ${glNum(COVER_BILLOW)}
-                       * (.75 + .25*sin(time*1.3 + v*2.)) * min(wind, 1.6);
-          float depth = arch*.10 + (.032*arch+.18*edge)*sin(phase)*wind*held - billow;
-          vec3 point = vec3((uv-.5)*size, flex*size.x*depth);
-          point.y += flex*size.x*.02*(u-.5)*cos(phase)*held;
+          vec3 c = sparOn * cloth * clothWave(uv, clothPhase, gust);
+          float depth = arch*.10 + (.032*arch+.18*edge)*sin(phase)*wind*held;
+          vec3 point = vec3((uv-.5)*size + vec2(c.z, 0.), flex*size.x*depth + c.x);
+          point.y += flex*size.x*.02*(u-.5)*cos(phase)*held + c.y;
           return point;
         }
         float unitPx() { return size.x; }
@@ -2310,13 +2364,13 @@
           vec3 normal = normalize(surfaceNormal) * (gl_FrontFacing ? 1.0 : -1.0);
           vec3 light = normalize(vec3(.62,-.24,.76));
           float diffuse = max(0.0,dot(normal,light));
-          float shade = .72 + .35*diffuse;
+          float shade = .66 + .42*diffuse;      // 천 주름이 또렷이 보이게 명암을 조금 세게
           gl_FragColor = vec4(mix(paper,vec3(.88,.875,.86),sideWall)*shade,1.);
         }`);
     if (!program) return;
     gl.useProgram(program);
     const tubes = makeSparTubes(gl, head);
-    const cols = 48, rows = 16, coords = [], indices = [];
+    const cols = 48, rows = 32, coords = [], indices = [];
     const layerSize = (rows + 1) * (cols + 1);
     for (const layer of [0, 1]) {
       for (let y = 0; y <= rows; y++) {
@@ -2348,7 +2402,7 @@
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, coverIBO);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
     const uniforms = Object.fromEntries(['rotation','size','time','flex','wind','spread','sideWall',
-      'halfThickness','aspect','sparOn','shadowOn'].map(
+      'halfThickness','aspect','sparOn','shadowOn','cloth','clothPhase','gust'].map(
       name => [name, gl.getUniformLocation(program,name)]));
     let loaded = 0;
     for (const [unit, file] of ['bookcover.svg','backcover.svg'].entries()) {
@@ -2374,7 +2428,7 @@
     canvas.setAttribute('aria-hidden','true');
     kite.append(canvas);
     let flex = 0;
-    return (time,dt,wind,rx,ry,rz) => {
+    return (time,dt,wind,rx,ry,rz,power,gust) => {
       const idleFlex = .50 + .26 * S.sp;
       const targetFlex = S.grab ? 1 : idleFlex;
       flex += (targetFlex - flex) * (1 - Math.exp(-dt * 7));
@@ -2412,8 +2466,15 @@
       gl.uniform1f(uniforms.aspect, h / w);
       gl.uniform1f(uniforms.sparOn, grow);
       gl.uniform1f(uniforms.shadowOn, grow);
+      /* 살에 매달린 천의 결 (px). 뒤 연과 같은 세기 — 접혀 있을 땐 책이라
+         조금만, 펼치면 다 받는다. 손에 쥐어 흔들면(flex) 더 크게 펄럭인다. */
+      const cloth = w * .061 * power * (.35 + .65 * Math.min(1, S.sp * 2)) * flex / .76;
+      const clothPhase = time * 3;
+      gl.uniform1f(uniforms.cloth, cloth);
+      gl.uniform1f(uniforms.clothPhase, clothPhase);
+      gl.uniform1f(uniforms.gust, gust);
       // 띠가 같이 타도록 (coverSurface)
-      coverWave = { flex, wind: windNow, time, w, aspect: h / w, grow };
+      coverWave = { flex, wind: windNow, time, w, aspect: h / w, grow, cloth, phase: clothPhase, gust };
       gl.uniform1f(uniforms.spread,Math.min(1,S.sp*6));
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       /* 책은 부피감 없이 종이 한 장이다. 다만 두께가 딱 0 이면 앞표지와
@@ -2434,6 +2495,9 @@
           gl.uniform1f(u('flex'), flex);
           gl.uniform1f(u('wind'), windNow);
           gl.uniform1f(u('sparOn'), grow);
+          gl.uniform1f(u('cloth'), cloth);
+          gl.uniform1f(u('clothPhase'), clothPhase);
+          gl.uniform1f(u('gust'), gust);
           gl.uniform1f(u('aspect'), h / w);
           gl.uniform1f(u('grow'), grow);
           gl.uniform1f(u('lift'), w * .002);
@@ -2476,31 +2540,27 @@
         vec3 turn(vec3 n) { return normalize(mat3(pose) * n); }`;
     const program = linkProgram(gl,
       `attribute vec2 uv;
-        uniform float phase, amplitude;
+        uniform float phase, amplitude, gust;
         varying vec2 ink;
         varying float shade, shadeBack;
         ${SPAR_GLSL}
+        ${CLOTH_GLSL}
         ${head}
         /* 천의 결 — pageWave() 와 같은 식. 살이 붙은 자리는 붙들려 있고
-           살 사이 칸만 펄럭이며 바람에 뒤로 부푼다. (x: 깊이, y: 위아래로 밀림) */
-        vec2 wave(vec2 t) {
-          float free = sparFree(t);
-          float ripple = t.x*8.5 + t.y*1.8 - phase;
-          float breathe = .75 + .25*sin(phase*.45 + t.y*2.);
-          return amplitude * free * vec2((.45 + .55*t.x)*sin(ripple) - ${glNum(SPAR.billow)}*breathe,
-                                          .22*sin(ripple + .85)*t.x);
-        }
+           살에 매달린 천이 펄럭이며 바람에 뒤로 부푼다. (x: 깊이, y: 위아래, z: 옆) */
+        vec3 wave(vec2 t) { return amplitude * clothWave(t, phase, gust); }
         void main() {
-          vec2 here = wave(uv);
+          vec3 here = wave(uv);
           float e = 1./48.;
           float slopeX = (wave(uv + vec2(e,0.)).x - wave(uv - vec2(e,0.)).x) / (2.*e*sheet.x);
           float slopeY = (wave(uv + vec2(0.,e)).x - wave(uv - vec2(0.,e)).x) / (2.*e*sheet.y);
-          gl_Position = project(vec3((uv-.5)*sheet + vec2(0.,here.y), here.x));
+          gl_Position = project(vec3((uv-.5)*sheet + here.zy, here.x));
           ink = uv;
           vec3 normal = turn(vec3(-slopeX,-slopeY,1.));
           vec3 light = normalize(vec3(.62,-.24,.76));
-          shade = .74 + .32*max(0.,dot(normal,light));
-          shadeBack = .74 + .32*max(0.,dot(-normal,light));   // 뒤집혔을 때 보이는 면
+          // 천 주름이 또렷이 보이게 명암을 조금 세게
+          shade = .66 + .42*max(0.,dot(normal,light));
+          shadeBack = .66 + .42*max(0.,dot(-normal,light));   // 뒤집혔을 때 보이는 면
         }`,
       `precision mediump float;
         uniform sampler2D artwork;
@@ -2526,7 +2586,7 @@
     gl.enable(gl.DEPTH_TEST);
 
     // 살이 붙든 자리와 부푼 칸이 또렷이 갈리도록 결을 촘촘히 나눈다
-    const columns = 30, rows = 42;
+    const columns = 36, rows = 50;
     const points = [], triangles = [];
     for (let y = 0; y <= rows; y++) {
       for (let x = 0; x <= columns; x++) {
@@ -2543,7 +2603,7 @@
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pageIBO);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triangles), gl.STATIC_DRAW);
     const uniforms = Object.fromEntries(['pose', 'sheet', 'viewportSize', 'origin', 'phase', 'amplitude',
-                                         'aspect', 'shadowOn']
+                                         'aspect', 'shadowOn', 'gust']
       .map(name => [name, gl.getUniformLocation(program, name)]));
     const pages = cars.map(car => ({ car, texture: gl.createTexture(), revision: 0 }));
     canvas.className = 'train-mesh';
@@ -2551,7 +2611,7 @@
     train.append(canvas);
     canvas.addEventListener('webglcontextlost', () => train.classList.remove('has-mesh'));
 
-    return (time, power) => {
+    return (time, power, gust) => {
       // 접혀 있을 때도 그린다 — 뒤 연들이 표지 옆으로 비어져 나오므로 (PEEK)
       const ready = (S.sp > .02 || PEEK) && !gl.isContextLost()
         && pages.every(({ car }) => syncSheet(car.sheet));
@@ -2572,6 +2632,7 @@
       gl.uniform2f(uniforms.origin, 0, -vh * .08);
       const grow = sparGrow();
       gl.uniform1f(uniforms.shadowOn, grow);
+      gl.uniform1f(uniforms.gust, gust);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       // Paint the back cover first so lower-numbered pages always overlap it.
       for (let i = pages.length - 1; i >= 0; i--) {
@@ -2946,6 +3007,7 @@
     const wind = reduce ? 0.45
                : Math.max(0.22, (0.62 + 0.3 * fbm(T * 0.1, 11)
                                  + CFG.gustWind * g1) * windGain);
+    clothClock += dt * (0.7 + 0.5 * Math.min(wind, 2.4));
 
     /* 1. 연이 흘러다니는 궤적 — 느린 잡음.
           첫 프레임 값을 빼 두면 늘 화면 한가운데에서 시작한다. */
@@ -3165,15 +3227,15 @@
           그려도 눈에는 똑같고, 그리는 값은 절반으로 준다. */
     const windLevel = clamp((windGain - 0.45) / 2.15, 0, 1);
     const waveGain = 0.5 + 0.8 * windLevel;
-    if (bendCover) bendCover(T, dt, wind * waveGain, rx, ry, rz);
+    const power = clothPower(wind, windLevel), flapGust = clothGust(wind);
+    if (bendCover) bendCover(clothClock, dt, wind * waveGain, rx, ry, rz, power, flapGust);
     S.bflip = !S.bflip;
     if (!reduce) {
+      const drawn = drawTrainMesh && drawTrainMesh(clothClock, power, flapGust);
       // Keep each sheet's projected segments facing forward in strong gusts.
-      const power = Math.min(2.55, (0.55 + 0.75 * wind) * 0.9 * waveGain);
-      const drawn = drawTrainMesh && drawTrainMesh(T, power);
       if (!drawn && S.bflip && (S.sp > 0.02 || PEEK))
         for (const car of cars) {
-          if (car.sheet) drawSheet(car.sheet, T, power);
+          if (car.sheet) drawSheet(car.sheet, T, Math.min(2.55, power));
         }
     }
 
