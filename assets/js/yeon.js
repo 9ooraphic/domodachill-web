@@ -225,7 +225,7 @@
     flow:  0.052,     // 궤적이 흘러가는 속도 (작을수록 느긋)
 
     /* 손 */
-    holdTime: 0.085,  // 잡았을 때 손을 따라오는 시간 (짧을수록 딱 붙는다)
+    holdTime: 0.12,   // 잡았을 때 손을 따라오는 시간 (짧을수록 딱 붙는다). 공기에 밀려 살짝 늦게 따라온다
     letGo:    2.6,    // 놓은 자리에서 제 궤적으로 돌아오는 시간 (길수록 느긋)
     hoverScale: 1.045,
 
@@ -847,11 +847,14 @@
        살 사이 칸은 바람을 받아 뒤로 부푼다 (billow).
        펄럭이는 가장자리는 옆으로도 오므라들었다 풀렸다 한다 (shift) —
        정면에서 봐도 천의 윤곽이 흔들려 보이도록.
-       연을 잡고 끌면(drag) 살에 매달린 천이 움직임 반대쪽으로 끌리고(trail),
-       끌려가는 쪽 끝으로 갈수록 세지는 물결이 앞에서 뒤로 훑고 지나간다 (wake).
+       연을 잡고 끌면(drag) 공기에 떠밀린다 — 살 사이 천이 바람을 안고 뒤로
+       불룩하게 밀리고(push), 끌려오는 쪽 끝은 뒤로 말려 젖혀지며(curl),
+       (이 불룩함은 살에서 belly 만큼 떨어지며 천천히 차오른다 — 살 옆이 꺾이지 않게)
+       움직임 반대쪽으로 조금 끌리고(trail), 끌려오는 쪽 끝으로 갈수록 세지는
+       물결이 앞에서 뒤로 훑고 지나간다 (wake).
        drag = { x, y : 천이 끌리는 쪽 (연에 붙은 좌표, 단위 벡터), s : 세기 0 ~ 1 }
      ph 는 천의 시계(clothClock) * 3 + 연마다 다른 seed (+ 끌 때 더 빨리 가는 몫). */
-  const CLOTH = { reach: 1.2, billow: .55, chop: .3, snap: .4, trail: .5 };
+  const CLOTH = { reach: 1.2, billow: .55, chop: .3, snap: .4, trail: .3, push: .85, curl: .6, wake: .75, belly: .24 };
   const NO_DRAG = { x: 0, y: 0, s: 0 };
   const clothWave = (u, v, ph, gust, aspect, drag = NO_DRAG) => {
     const px = u - .5, py = (v - .5) * aspect, ax = .5 - SPAR.rod * 1.3;
@@ -860,6 +863,7 @@
     const db = Math.abs(arcDist(px, py, 0, .5 * aspect, ax, SPAR.bottom * aspect));
     const free = smoothstep(SPAR.grip, SPAR.hold, dx) * smoothstep(SPAR.grip, SPAR.hold, dt) * smoothstep(SPAR.grip, SPAR.hold, db);
     const back = smoothstep(SPAR.grip, SPAR.back, dx) * smoothstep(SPAR.grip, SPAR.back, dt) * smoothstep(SPAR.grip, SPAR.back, db);
+    const belly = smoothstep(SPAR.grip, CLOTH.belly, dx) * smoothstep(SPAR.grip, CLOTH.belly, dt) * smoothstep(SPAR.grip, CLOTH.belly, db);
     const reach = .75 + CLOTH.reach * Math.min(dx, dt, db, .4);
     const hang = free * reach;
     const side = px < 0 ? -1 : 1, outer = dx * 2;
@@ -870,14 +874,15 @@
     // 끌려가는 천 — 끌려가는 쪽(along)으로 갈수록 세게, 앞에서 뒤로 훑는 물결
     const along = px * drag.x + py * drag.y;
     const tail = smoothstep(-.7, .7, along);
-    const wake = drag.s * (.3 + .7 * tail) * Math.sin(along * 10 - ph * 2.2);
+    const wake = drag.s * CLOTH.wake * (.2 + .8 * tail) * Math.sin(along * 6 - ph * 2);
     const trail = drag.s * CLOTH.trail * (.3 + .7 * tail);
+    const press = drag.s * (CLOTH.push * (.6 + .4 * tail) + CLOTH.curl * tail * tail);
     const flap = (.6 + .5 * outer) * (Math.sin(swell) + CLOTH.chop * (.6 + .9 * gust) * chop)
                + CLOTH.snap * gust * outer * snap + wake;
     // 앞으로(+) 나올 땐 살 바로 옆부터, 살 쪽 뒤로(-) 젖혀질 땐 살을 비켜서부터
     const lean = reach * flap - CLOTH.billow * breathe;
     return {
-      depth: lean * (lean > 0 ? free : back),
+      depth: lean * (lean > 0 ? free : back) - press * belly,
       rise:  hang * ((.3 + .7 * outer) * (.2 * Math.sin(swell + .85) + .05 * gust * snap) + drag.y * trail),
       shift: hang * (side * outer * (.22 * Math.sin(swell + 1.7) - .06) + drag.x * trail)
     };
@@ -894,9 +899,14 @@
        full  : 이만큼 빠르면 다 받는다 (연 폭 / 초)
        ease  : 속도를 거르는 시간(초) — 놓아도 천이 잠깐 더 펄럭이다 잦아든다
        boost : 다 받았을 때 결의 세기(power)에 더하는 몫
-       speed : 다 받았을 때 천의 시계가 더 빨리 가는 몫 */
-  const MOTION = { still: .2, full: 2.4, ease: .18, boost: 1.15, speed: 1.5 };
-  const motionNew = () => ({ px: 0, py: 0, t: -1e9, vx: 0, vy: 0, x: 0, y: 0, s: 0, ph: 0 });
+       fret  : 다 받았을 때 거센 정도(gust)에 더하는 몫 — 크면 잔물결이 많아 구겨진 종이처럼 보인다
+       speed : 다 받았을 때 천의 시계가 더 빨리 가는 몫
+       lean  : 공기 저항으로 연이 움직이는 쪽으로 얼굴을 돌리는 최대 각(도).
+               앞장선 가장자리가 공기에 밀려 뒤로 젖혀지고, 돌아선 얼굴에
+               바람이 안겨 천이 뒤로 불룩해진다 (CLOTH 의 push) */
+  const MOTION = { still: .2, full: 2.4, ease: .18, boost: .45, fret: .25, speed: 1.5, lean: 20 };
+  const motionNew = () => ({ px: 0, py: 0, t: -1e9, vx: 0, vy: 0, x: 0, y: 0, s: 0, ph: 0,
+                             yaw: 0, pitch: 0 });
   const trackMotion = (m, x, y, rotDeg, width, now, dt) => {
     // 한동안 안 쟀으면(접혀 있다 다시 펼칠 때 등) 그 사이 건너뛴 거리는 속도로 치지 않는다
     const fresh = now - m.t < 150 && dt > 0;
@@ -912,6 +922,12 @@
     m.s = smoothstep(MOTION.still, MOTION.full, speed);
     if (speed > 1e-6) { m.x = -lx / speed; m.y = -ly / speed; }
     m.ph += dt * 3 * MOTION.speed * m.s;
+    /* 화면에서 움직이는 쪽으로 얼굴을 돌린다 — 오른쪽으로 끌면 오른쪽 가장자리가,
+       위로 끌면 위 가장자리가 공기에 밀려 뒤로 젖혀진다. 빠를수록 더 돌지만
+       끝없이 돌지는 않는다. 느린 흐름(still 아래)에서는 돌지 않는다. */
+    const sx = m.vx / width, sy = m.vy / width, on = smoothstep(MOTION.still, MOTION.still * 3, speed);
+    m.yaw = on * MOTION.lean * sx / (1.2 + Math.abs(sx));
+    m.pitch = -on * MOTION.lean * sy / (1.2 + Math.abs(sy));
     return m;
   };
   /* 바람 세기 → 천이 펄럭이는 세기(power)와 거센 정도(gust 0 ~ 1).
@@ -988,6 +1004,8 @@
           float free = smoothstep(grip, hold, d.x) * smoothstep(grip, hold, d.y) * smoothstep(grip, hold, d.z);
           float back = ${glNum(SPAR.back)};
           back = smoothstep(grip, back, d.x) * smoothstep(grip, back, d.y) * smoothstep(grip, back, d.z);
+          float belly = ${glNum(CLOTH.belly)};
+          belly = smoothstep(grip, belly, d.x) * smoothstep(grip, belly, d.y) * smoothstep(grip, belly, d.z);
           float reach = .75 + ${glNum(CLOTH.reach)} * min(min(d.x, min(d.y, d.z)), .4);
           float hang = free * reach;
           float side = t.x < .5 ? -1. : 1.;
@@ -999,12 +1017,13 @@
           // 끌려가는 천 (drag.xy : 끌리는 쪽, drag.z : 세기)
           float along = dot((t - .5) * vec2(1., aspect), drag.xy);
           float tail = smoothstep(-.7, .7, along);
-          float wake = drag.z * (.3 + .7*tail) * sin(along*10. - ph*2.2);
+          float wake = drag.z * ${glNum(CLOTH.wake)} * (.2 + .8*tail) * sin(along*6. - ph*2.);
           float trail = drag.z * ${glNum(CLOTH.trail)} * (.3 + .7*tail);
+          float press = drag.z * (${glNum(CLOTH.push)} * (.6 + .4*tail) + ${glNum(CLOTH.curl)} * tail*tail);
           float flap = (.6 + .5*outer) * (sin(swell) + ${glNum(CLOTH.chop)}*(.6 + .9*gust)*chop)
                      + ${glNum(CLOTH.snap)} * gust * outer * snap + wake;
           float lean = reach*flap - ${glNum(CLOTH.billow)}*breathe;
-          return vec3(lean * (lean > 0. ? free : back),
+          return vec3(lean * (lean > 0. ? free : back) - press*belly,
                       hang*((.3 + .7*outer)*(.2*sin(swell + .85) + .05*gust*snap) + drag.y*trail),
                       hang*(side*outer*(.22*sin(swell + 1.7) - .06) + drag.x*trail));
         }`;
@@ -2031,8 +2050,8 @@
       c.el.style.transform =
         `translate3d(${carX}px, ` +
         `${carY}px, ${depth}px) ` +
-        `rotateX(${blend(rx, c.fx + c.lrx)}deg) ` +
-        `rotateY(${blend(ry, foldedYaw + lineYaw + c.fy + c.spin + c.lry)}deg) ` +
+        `rotateX(${blend(rx, c.fx + c.lrx + c.mot.pitch)}deg) ` +
+        `rotateY(${blend(ry, foldedYaw + lineYaw + c.fy + c.spin + c.lry + c.mot.yaw)}deg) ` +
         `rotateZ(${carRot}deg) translateZ(${-(1 - spread) * (i + 1) * .15}px) ` +
         (outX || outY ? `translate(${outX}px, ${outY}px) ` : '') +
         (fan ? `translateY(${pivot}px) rotate(${fan}deg) translateY(${-pivot}px) ` : '') +
@@ -2042,7 +2061,7 @@
       // 아래 가장자리(v=1)가 결 때문에 어디로 밀려났는지 — 메시의 식 그대로
       const amp = meshOn && c.sheet
         ? c.sheet.w * .061 * (wavePower + MOTION.boost * c.mot.s) * Math.min(1, S.sp * 2) : 0;
-      const carGust = Math.max(waveGust, c.mot.s);
+      const carGust = Math.min(1, waveGust + MOTION.fret * c.mot.s);
       const sheetW = c.sheet ? c.sheet.w : 1;
       /* 띠는 '펄럭이는 천에 붙어 있는 것' 처럼 움직여야 한다. 매달린 자리가
          어디로 밀렸는지(rise·depth)만 따라가면 띠는 뻣뻣한 막대처럼 제자리에
@@ -2644,7 +2663,7 @@
       const cloth = w * .061 * (power * (.35 + .65 * open) + MOTION.boost * mot.s * (.5 + .5 * open))
                   * flex / .76;
       const clothPhase = time * 3 + (mot.ph || 0);
-      const flapGust = Math.max(gust, mot.s);
+      const flapGust = Math.min(1, gust + MOTION.fret * mot.s);
       const drag = { x: mot.x, y: mot.y, s: mot.s };
       gl.uniform1f(uniforms.cloth, cloth);
       gl.uniform1f(uniforms.clothPhase, clothPhase);
@@ -2841,7 +2860,7 @@
         gl.uniform1f(uniforms.phase, time * 3 + car.seed + (mot.ph || 0));
         gl.uniform1f(uniforms.amplitude,
                      sheet.w * .061 * (power + MOTION.boost * mot.s) * Math.min(1, S.sp * 2));
-        gl.uniform1f(uniforms.gust, Math.max(gust, mot.s));
+        gl.uniform1f(uniforms.gust, Math.min(1, gust + MOTION.fret * mot.s));
         gl.uniform3f(uniforms.drag, mot.x, mot.y, mot.s);
         gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_SHORT, 0);
         // 그 뒷면에 붙은 연살 (앞면이 보이면 종이에 가려진다)
@@ -3329,6 +3348,8 @@
     S.fRoll = smooth(S.fRoll, fb * CFG.flutRoll * fw, 0.10, dt, 'fr');
     ry += S.fYaw * flightMotion;
     rz += S.fRoll * flightMotion;
+    // 끌고 다니면 공기에 밀려 움직이는 쪽으로 얼굴을 돌린다 (trackMotion — 앞 프레임 값)
+    if (S.mot) { rx += S.mot.pitch; ry += S.mot.yaw; }
 
     lightFaces(rx, ry, rz);
 
