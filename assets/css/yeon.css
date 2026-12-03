@@ -1009,6 +1009,9 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
     text-size-adjust: 100%;
     word-break: keep-all;
     overflow-wrap: anywhere;
+    /* 좁은 폭에서 양쪽 맞춤은 글자 사이를 벌려 놓으므로 왼쪽 정렬로 둔다. */
+    text-align: start;
+    text-justify: auto;
   }
   /* 천의 사진은 캔버스에서, 글은 그 위에서 브라우저가 직접 그린다. */
   .has-cloth > .info-content { opacity: 1; }
