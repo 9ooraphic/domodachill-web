@@ -969,7 +969,8 @@
      어느 살 : 0 가운데살, 1 위 반달살, 2 아래 반달살, 3·4 위·아래 매듭 */
   const SPAR_TUBE = (() => {
     const around = 14, verts = [], idx = [];
-    for (const [which, along] of [[0, 8], [1, 44], [2, 44], [3, 6], [4, 6]]) {
+    // 살마다 굵기·결이 길이를 따라 바뀌므로 길이 방향으로 잘게 나눈다
+    for (const [which, along] of [[0, 48], [1, 64], [2, 64], [3, 6], [4, 6]]) {
       const rings = [[0, -1]];
       for (let s = 0; s <= along; s++) rings.push([s / along, 0]);
       rings.push([1, 1]);
@@ -1005,11 +1006,24 @@
        float unitPx()          : 연 폭 한 단위가 몇 px 인지
        vec4 project(vec3 m)    : 메시 좌표 → 화면 (gl_Position)
        vec3 turn(vec3 n)       : 방향(법선) → 화면 방향 */
+  /* 깎아 만든 대나무 살의 들쭉날쭉함 — 살 모양(정점)과 결(색)이 같이 쓴다.
+     s 는 살을 따라 잰 길이 (연 폭 단위), seed 는 살마다 다른 값. */
+  const BAMBOO_GLSL = `
+        float bambooHash(float n) { return fract(sin(n) * 43758.5453); }
+        float bambooNoise(float x) {
+          float i = floor(x), f = fract(x);
+          return mix(bambooHash(i), bambooHash(i + 1.), f*f*(3. - 2.*f));
+        }
+        // 마디 — 살마다 두세 군데, 자리는 살마다 조금씩 다르다 (0 ~ 1)
+        float bambooNode(float s, float seed) {
+          float f = fract(s / .42 + bambooHash(seed) * .9);
+          return exp(-(f - .5)*(f - .5) / .0006);
+        }`;
   function makeSparTubes(gl, head) {
     const vertex = `attribute vec4 spar;
         uniform float grow, lift;          // grow : 살 굵기 0~1,  lift : 종이 면에서 더 띄울 px
         varying vec3 tubeNormal;
-        varying vec2 tubeMark;
+        varying vec3 tubeMark;             // (어느 살, 살을 따라 잰 길이, 둘레 각)
         ${SPAR_GLSL}
         ${head}
         const float PI = 3.14159265;
@@ -1034,10 +1048,26 @@
           }
           return p / vec2(1., aspect) + .5;
         }
+        ${BAMBOO_GLSL}
         void main() {
           float t = spar.x, ang = spar.y, which = spar.z, cap = spar.w;
           float knot = step(2.5, which);
-          float r = ROD * mix(1., ${glNum(KNOT.r)}, knot) * grow;
+          float bamboo = 1. - knot;
+          /* 손으로 깎은 살 — 빨대처럼 고르지 않다.
+             굵기가 길이를 따라 들쭉날쭉하고, 마디에서 살짝 불룩하며, 양 끝으로
+             갈수록 가늘게 깎여 있다. 단면은 납작하고(종이 쪽으로 얇고 옆으로
+             넓다) 그 납작한 결이 군데군데 조금씩 비틀린다. 살도 곧지 않고
+             옆으로 아주 살짝 굽이친다. */
+          float seed = which * 17.31 + 3.7;
+          float s = t * (which < .5 ? aspect : 1.3);
+          float shave = bambooNoise(s*13. + seed) - .5;
+          float node = bambooNode(s, seed);
+          float taper = mix(which < .5 ? .82 : .62, 1., smoothstep(0., .22, min(t, 1. - t)));
+          float r = ROD * mix(1., ${glNum(KNOT.r)}, knot) * grow
+                  * (1. + bamboo * (.3*shave + .16*node)) * mix(1., taper, bamboo);
+          float wide = mix(1., 1.2, bamboo), thin = mix(1., .7, bamboo);
+          float twist = bamboo * .5 * (bambooNoise(s*4. + seed*2.3) - .5);
+          float bend = bamboo * .7 * (bambooNoise(s*3.2 + seed*1.7) - .5);
           vec2 uv = axisAt(which, t);
           float e = .003;
           vec3 along = normalize(surfaceAt(axisAt(which, t + e)) - surfaceAt(axisAt(which, t - e)));
@@ -1045,29 +1075,60 @@
                                    surfaceAt(uv + vec2(0., e)) - surfaceAt(uv - vec2(0., e))));
           vec3 side = normalize(cross(n, along));
           float px = unitPx();
-          // 종이 뒷면에 닿아 붙어 있다 — 한가운데가 종이에서 (틈 + 반지름) 만큼 뒤
-          vec3 center = surfaceAt(uv) - n * (lift + (GAP + r) * px);
-          vec3 radial = cos(ang) * side - sin(ang) * n;
+          // 납작한 단면의 두 축 (조금 비틀려 있다)
+          vec3 e1 = cos(twist) * side - sin(twist) * n;
+          vec3 e2 = sin(twist) * side + cos(twist) * n;
+          // 종이 뒷면에 닿아 붙어 있다 — 한가운데가 종이에서 (틈 + 종이 쪽 두께) 만큼 뒤
+          float reachN = r * length(vec2(wide * sin(twist), thin * cos(twist)));
+          vec3 center = surfaceAt(uv) - n * (lift + (GAP*grow + reachN) * px)
+                      + side * bend * ROD * px;
+          vec3 radial = wide * cos(ang) * e1 - thin * sin(ang) * e2;
+          vec3 normalDir = normalize(cos(ang) / wide * e1 - sin(ang) / thin * e2);
           bool rim = abs(cap) < .5;
           gl_Position = project(rim ? center + radial * r * px : center);
-          tubeNormal = turn(rim ? radial : along * cap);
-          tubeMark = vec2(which, t * ${glNum(KNOT.len)});
+          tubeNormal = turn(rim ? normalDir : along * cap);
+          tubeMark = vec3(which, knot > .5 ? t * ${glNum(KNOT.len)} : s, ang);
         }`;
-    const fragment = `precision mediump float;
+    const fragment = `
+        #ifdef GL_FRAGMENT_PRECISION_HIGH
+        precision highp float;
+        #else
+        precision mediump float;
+        #endif
         varying vec3 tubeNormal;
-        varying vec2 tubeMark;
+        varying vec3 tubeMark;
+        ${BAMBOO_GLSL}
         void main() {
           vec3 n = normalize(tubeNormal);
           vec3 light = normalize(vec3(.62,-.24,.76));
           vec3 halfway = normalize(light + vec3(0., 0., 1.));
           float wrap = .5 + .5*dot(n, light);          // 그늘 쪽도 아주 깜깜하진 않게
-          float spec = pow(max(0., dot(n, halfway)), 28.);
+          float which = tubeMark.x, s = tubeMark.y, ang = tubeMark.z;
           vec3 col;
-          if (tubeMark.x > 2.5) {                      // 실로 감은 매듭 — 실 결이 가로로 돈다
-            float thread = .5 + .5*sin(tubeMark.y * 7.);
-            col = vec3(.93,.88,.76) * (.5 + .55*wrap) * (.8 + .2*thread) + spec*.15;
-          } else {                                     // 대나무 — 둥글게 윤이 난다
-            col = vec3(.80,.58,.26) * (.42 + .66*wrap) + vec3(1.,.92,.72) * spec * .5;
+          if (which > 2.5) {                           // 실로 감은 매듭 — 실 결이 가로로 돈다
+            float thread = .5 + .5*sin(s * 7. + ang);
+            float soil = bambooNoise(s * 3. + ang * 1.3 + which * 5.);
+            col = mix(vec3(.80,.74,.60), vec3(.92,.87,.75), .35 + .65*soil)
+                * (.5 + .55*wrap) * (.8 + .2*thread);
+          } else {
+            /* 깎은 대나무 — 윤기 없는 나뭇결.
+               섬유는 살을 따라 길게 난다: 둘레를 따라선 촘촘히 바뀌고
+               (각은 정수 배로만 써야 이음매가 안 생긴다), 길이를 따라선 느리게
+               흔들린다. 길이를 따라 얼룩이 지고, 마디는 진한 고리로 남는다.
+               종이 반대쪽(바깥)은 겉껍질이라 조금 더 누렇고 아주 옅게 윤이 난다. */
+            float seed = which * 17.31 + 3.7;
+            float fiber = .5 + .5 * sin(ang * 7. + 2.6 * bambooNoise(s * 9. + seed));
+            float fine = .5 + .5 * sin(ang * 13. + 3. * bambooNoise(s * 23. + seed * 1.9));
+            float blotch = bambooNoise(s * 7. + seed * 3.1);
+            float speck = smoothstep(.82, .97, bambooNoise(s * 61. + seed * .7 + fiber * 2.));
+            float skin = smoothstep(.2, .9, sin(ang));
+            vec3 pale = vec3(.88,.79,.60), straw = vec3(.78,.64,.40), dark = vec3(.58,.44,.27);
+            col = mix(straw, pale, .25 + .45*blotch + .2*fiber - .15*fine);
+            col = mix(col, dark, .35*(1. - fiber)*fine + .5*speck);
+            col = mix(col, col * vec3(.94,.92,.80), skin * .6);            // 겉껍질
+            col = mix(col, vec3(.43,.31,.18), .7 * bambooNode(s, seed));    // 마디
+            float spec = pow(max(0., dot(n, halfway)), 9.) * (.02 + .05*skin);
+            col = col * (.48 + .6*wrap) + vec3(1.,.95,.82) * spec;
           }
           gl_FragColor = vec4(col, 1.);
         }`;
