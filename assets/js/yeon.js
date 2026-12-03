@@ -62,7 +62,7 @@
     const numbers = value.match(/-?[\d.]+/g);
     return numbers && numbers.length >= 6 ? parseFloat(numbers[5]) : null;
   };
-  // 잘라내는 면은 데스크톱 천 여백(--cloth-padding 140px)까지 덮는다
+  // 모바일 펼침 때 잘라내는 면은 천 여백(--cloth-padding 140px)을 덮을 만큼 넓게 잡는다
   const CLOTH_MARGIN = 160;
   function flyFlag(panel, opening) {
     const previous = flagFlights.get(panel);
@@ -2232,10 +2232,14 @@
   // A shared grid keeps the printed artwork attached to the cloth as it twists.
   function createFabricPanel(clothPanel) {
     const clothContent = clothPanel.querySelector('.info-content');
+    const paragraph = clothContent.querySelector('p');
     const columns = 24, rows = 14, stride = columns + 1;
     const vertices = new Float32Array(stride * (rows + 1) * 5);
     let patchWidth = 0, patchHeight = 0;
     let drawFabric;
+    if (!reduce) {
+      drawFabric = setupFabric();
+    }
 
     function setupFabric() {
       const canvas = document.createElement('canvas');
@@ -2305,7 +2309,6 @@
       const ctx = paper.getContext('2d');
       if (!ctx) return;
       const logo = clothContent.querySelector('img');
-      const paragraph = clothContent.querySelector('p');
       let dirty = true;
       const invalidate = () => { dirty = true; };
       new ResizeObserver(invalidate).observe(clothContent);
@@ -2315,8 +2318,8 @@
       document.fonts.addEventListener('loadingdone', invalidate);
       canvas.addEventListener('webglcontextlost', () => clothPanel.classList.remove('has-cloth'));
 
-      // Read line breaks and justification from the original accessible paragraph.
-      // Upload a single continuous high-resolution print only when layout changes.
+      // The mobile paragraph stays in the DOM above the printed artwork.
+      // Desktop keeps the paragraph in the cloth texture.
       function updatePrint() {
         const w = clothPanel.offsetWidth, h = clothPanel.offsetHeight;
         const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
@@ -2330,22 +2333,24 @@
         const origin = clothContent.getBoundingClientRect();
         const image = logo.getBoundingClientRect();
         if (logo.naturalWidth) ctx.drawImage(logo, image.left - origin.left, image.top - origin.top, image.width, image.height);
-        const font = getComputedStyle(paragraph);
-        ctx.font = font.fontWeight + ' ' + font.fontSize + ' ' + font.fontFamily;
-        ctx.fillStyle = font.color;
-        const metrics = ctx.measureText('한글');
-        const ascent = metrics.fontBoundingBoxAscent ?? parseFloat(font.fontSize);
-        const descent = metrics.fontBoundingBoxDescent ?? 0;
-        const node = paragraph.firstChild;
-        const range = document.createRange();
-        let offset = 0;
-        for (const char of node.textContent) {
-          range.setStart(node, offset);
-          offset += char.length;
-          range.setEnd(node, offset);
-          const r = range.getBoundingClientRect();
-          const baseline = r.top - origin.top + (r.height + ascent - descent) / 2;
-          ctx.fillText(char, r.left - origin.left, baseline);
+        if (!mobileMenu.matches) {
+          const font = getComputedStyle(paragraph);
+          ctx.font = font.fontWeight + ' ' + font.fontSize + ' ' + font.fontFamily;
+          ctx.fillStyle = font.color;
+          const metrics = ctx.measureText('한글');
+          const ascent = metrics.fontBoundingBoxAscent ?? parseFloat(font.fontSize);
+          const descent = metrics.fontBoundingBoxDescent ?? 0;
+          const node = paragraph.firstChild;
+          const range = document.createRange();
+          let offset = 0;
+          for (const char of node.textContent) {
+            range.setStart(node, offset);
+            offset += char.length;
+            range.setEnd(node, offset);
+            const r = range.getBoundingClientRect();
+            const baseline = r.top - origin.top + (r.height + ascent - descent) / 2;
+            ctx.fillText(char, r.left - origin.left, baseline);
+          }
         }
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, paper);
         const margin = parseFloat(getComputedStyle(canvas).getPropertyValue('--cloth-padding'));
@@ -2372,8 +2377,7 @@
     let hemY = null, sag = 0, sagRate = 0, shiver = 0, shiverPhase = 0;
     return (time, strength) => {
       const flight = flagFlights.get(clothPanel);
-      // 모바일 본문은 브라우저가 직접 조판해 글자가 겹치거나 휘지 않게 한다.
-      if (mobileMenu.matches || reduce || !flagMotion.matches || (clothPanel.inert && !flight) ||
+      if (!drawFabric || !flagMotion.matches || (clothPanel.inert && !flight) ||
           clothContent.scrollHeight > clothContent.clientHeight) {
         clothPanel.classList.remove('has-cloth');
         trailingWind = 0;
@@ -2382,10 +2386,9 @@
         drag = dragRate = sag = sagRate = shiver = 0;
         return;
       }
-      if (drawFabric === undefined) drawFabric = setupFabric() || null;
-      if (!drawFabric) return;
       const dt = lastFrame ? Math.min(time - lastFrame, .05) : 0;
       lastFrame = time;
+      const pinCorner = mobileMenu.matches;
       patchWidth = clothPanel.offsetWidth / columns;
       patchHeight = clothPanel.offsetHeight / rows;
       const width = patchWidth * columns, height = patchHeight * rows;
@@ -2430,18 +2433,20 @@
       // 맞바람의 세기도 속도에서 나온다 → 멈추면 저절로 잦아든다
       const rush = Math.min(1, Math.abs(speed) / 1150);
       trailingWind += (rush - trailingWind) * (1 - Math.exp(-dt * 7));
-      const breeze = Math.sqrt(windGain) * (.88 + .17 * strength);
+      const breeze = Math.sqrt(windGain) * (.88 + .17 * strength) * (pinCorner ? .44 : 1);
       const phase = time * 2.55 + .48 * Math.sin(time * .71);
       const pinX = width - 27, pinY = 29;
-      const originX = width / 2;
-      const originY = height / 2;
+      const originX = pinCorner ? pinX : width / 2;
+      const originY = pinCorner ? pinY : height / 2;
       for (let row = 0; row <= rows; row++) {
         const v = row / rows;
-        let x = width, z = 0;
+        const fromPinY = (row * patchHeight - pinY) / height;
+        let x = width;
+        let z = pinCorner ? 8 * fromPinY * Math.sin(phase - v * 3.4) : 0;
         for (let step = 0; step <= columns; step++) {
           const col = columns - step;
           const u = col / columns;
-          const free = step / columns;
+          const free = pinCorner ? Math.min(1, Math.hypot(u - pinX / width, .75 * fromPinY)) : step / columns;
           // Angles propagate away from the seam. Integrating along each yarn
           // shortens its projected length when a fold rolls towards the viewer.
           const wave = free * 8.4 - phase + 1.6 * v + .7 * Math.sin(3.8 * v - .55 * time);
@@ -2452,8 +2457,9 @@
             .69 * Math.sin(wave) + .22 * Math.sin(1.8 * wave - 3.4 * v + .37 * time)
             + .12 * Math.sin(3.3 * wave + 4.1 * v)
           );
-          const lift = free * (8 * Math.sin(wave - .8) + 5 * Math.sin(4 * v + .86 * time));
-          const perspective = 790 / (790 - z);
+          const lift = free * (pinCorner ? .46 : 1) * (8 * Math.sin(wave - .8) + 5 * Math.sin(4 * v + .86 * time));
+          const depth = pinCorner ? Math.min(z, 80) : z;
+          const perspective = 790 / (790 - depth);
           const index = (row * stride + col) * 5;
           // 집게에 가까운 실은 거의 바로 따라오고, 먼 실일수록 늦게 끌려온다.
           const gripDistance = Math.hypot(col * patchWidth - pinX, row * patchHeight - pinY);
@@ -2479,6 +2485,21 @@
       }
 
       drawFabric();
+      if (pinCorner) {
+        // Follow the cloth edge without bending or scaling the text itself.
+        const left = paragraph.offsetLeft;
+        const right = left + paragraph.offsetWidth;
+        const topRow = clamp(Math.floor(paragraph.offsetTop / patchHeight), 0, rows);
+        const bottomRow = clamp(Math.ceil((paragraph.offsetTop + paragraph.offsetHeight) / patchHeight), topRow, rows);
+        let minShift = -Infinity, maxShift = Infinity;
+        for (let row = topRow; row <= bottomRow; row++) {
+          const edge = row * stride * 5;
+          minShift = Math.max(minShift, vertices[edge] + 5 - left);
+          maxShift = Math.min(maxShift, vertices[edge + columns * 5] - 5 - right);
+        }
+        const shift = minShift <= maxShift ? clamp(0, minShift, maxShift) : (minShift + maxShift) / 2;
+        paragraph.style.setProperty('--cloth-text-shift', shift.toFixed(2) + 'px');
+      }
     };
   }
 
