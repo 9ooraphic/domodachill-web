@@ -489,6 +489,16 @@
     if (t + b === edgeKey && edgeTop && edgeTop.isConnected) return;
     edgeKey = t + b;
 
+    /* 맥 Safari 탭 막대, iOS 18 이하 Safari 상태바, 안드로이드 Chrome 주소창은
+       theme-color 로 칠한다. 하늘 맨 위 색과 같게 두어 화면 위끝에 띠가 안 보이게 한다 */
+    let theme = document.querySelector('meta[name="theme-color"]');
+    if (!theme) {
+      theme = document.createElement('meta');
+      theme.name = 'theme-color';
+      document.head.append(theme);
+    }
+    theme.content = '#' + top.map(x => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, '0')).join('');
+
     const nt = makeEdge('top'), nb = makeEdge('bottom');
     nt.style.backgroundColor = t;
     nb.style.backgroundColor = b;
