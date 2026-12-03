@@ -1587,13 +1587,28 @@
   if (reel && !reel3d) reel.hidden = true;           // WebGL 이 없으면 얼레도 줄도 없이 (책을 눌러도 펼쳐진다)
   const REEL = { size: .3, thread: .88, yaw: .3, pitch: .1, sway: .06, tilt: .0009,
                  hold: .06, back: .45, tug: .75, slack: .6, lag: .25, aim: .3,
-                 yank: 350, show: .35, delay: .6, kick: 24 };
+                 yank: 350, show: .35, delay: .6, kick: 24, unwind: -1 };
+  /* 실 풀기·감기 — 접혀 있을 때 스크롤(휠 · 하늘을 위아래로 쓸기)로 얼레를 돌린다.
+     아래로 스크롤하면 실을 풀어 연이 하늘 위·멀리로 날아가며 작아지고,
+     위로 스크롤하면 실을 감아 가까이 끌려온다. 얼레는 제자리에서 돌기만 한다.
+     fly 는 풀린 정도 (0 = 손 가까이, 1 = 다 풀었다). 펼치면 다 감아 들인다.
+       depth : 다 풀었을 때 물러나는 깊이 (px, 원근 1500 기준 — 크기가 0.32 배쯤)
+       rise·drift : 그때 화면에서 올라가는 높이 (화면 높이 대비) · 바람 따라 비키는 폭 (화면 폭 대비)
+       ease : 풀린 만큼 연이 따라가는 시간 (초)
+       wheel : 휠을 이만큼(px) 굴리면 다 풀린다, swipe : 손가락으로 이만큼(화면 높이 대비) 쓸면 다 풀린다
+       coast : 손을 뗀 뒤 기세가 잦아드는 시간 (초)
+       turns : 다 풀 때까지 얼레가 도는 바퀴 수
+       wind : 높이 올라가면 바람을 이만큼 더 받는다 (다 풀었을 때 몫) */
+  const FLY = { depth: 3200, rise: .22, drift: .07, ease: .45, wheel: 1400, swipe: .9,
+                coast: .32, turns: 5, wind: .35 };
+  let fly = 0, flyTarget = 0, flyVel = 0, flyZ = 0, flyMag = 1, flyLast = 0, flySwipe = null;
   let lineShown = 0, reelSpinAt = 0, reelLen = -1, reelSpin = 0, reelAway = null;
   let reelHome = null, skyAt = null, reelCss = 0, reelHold = null, reelTug = null, reelGuide = null;
   const reelOff = { x: 0, y: 0, vx: 0, vy: 0 };
-  // 펼칠 땐 풀고(dir 1) 접을 땐 감는다(dir -1)
+  // 펼칠 땐 풀고(dir 1) 접을 땐 감는다(dir -1).
+  // 푸는 쪽은 앞에서 보아 시계 방향 (REEL.unwind) — 실이 위로 빠져나가며 테가 연 쪽으로 돈다
   const flyReel = dir => {
-    reelSpin = REEL.kick * dir;
+    reelSpin = REEL.kick * dir * REEL.unwind;
     if (reel) reel.classList.add('flown');           // 한 번 날려 봤으면 문구는 걷는다
   };
   const drawKiteLine = (T, dt) => {
@@ -1630,12 +1645,17 @@
     // 잡고 끌면 줄에 끌려 책이 따라온다 — 책 쪽으로 민 몫은 줄이 느슨해져 덜 따라온다
     if (reelHold) {
       const toward = Math.max(0, (reelOff.x * ux + reelOff.y * uy) / ul) * REEL.slack;
-      reelTug = { x: (reelOff.x - ux / ul * toward) * REEL.tug / zoom,
-                  y: (reelOff.y - uy / ul * toward) * REEL.tug / zoom };
+      // 멀리 날아가 있으면 원근만큼 더 옮겨야 화면에서 같은 만큼 따라온다
+      reelTug = { x: (reelOff.x - ux / ul * toward) * REEL.tug / (zoom * flyMag),
+                  y: (reelOff.y - uy / ul * toward) * REEL.tug / (zoom * flyMag) };
     }
     // 실패는 줄이 늘고 준 만큼 풀리고 감긴다 (펼치고 접을 땐 휙)
     const wound = reelCss * REEL.size * REEL.thread;
-    if (reelLen >= 0 && wound > 0) reelSpinAt += (ul - reelLen) / wound;
+    // 실을 풀어 날린 만큼은 화면에 보이는 길이보다 훨씬 길다 (멀리 간 몫) — 바퀴 수로 따로 센다
+    if (reelLen >= 0 && wound > 0) {
+      reelSpinAt += REEL.unwind * ((ul - reelLen) / wound + (fly - flyLast) * FLY.turns * Math.PI * 2);
+    }
+    flyLast = fly;
     reelLen = ul;
     reelSpinAt = (reelSpinAt + reelSpin * dt) % (Math.PI * 2);
     reelSpin *= Math.exp(-dt * 2.2);
@@ -1732,7 +1752,8 @@
       train.classList.add('live');                  // 이때만 포스터를 레이어로
       if (S.sp === 0) aimCenter();                    // 방향만 되돌릴 때는 현재 보정을 이어 간다
     }
-    hint.textContent = !S.open ? '눌러서 펼쳐보세요'
+    if (S.open) { flyTarget = 0;  flyVel = 0; }      // 펼치면 실을 다 감아 들인다
+    hint.textContent = !S.open ? '스크롤해서 실을 풀고 감아보세요'
       : lineMode() ? '위아래로 쓸어 넘겨보세요' : '앞 연을 잡고 움직여보세요';
     hint.classList.remove('gone');
     clearTimeout(hintTimer);
@@ -2224,7 +2245,7 @@
       const coverRun = line ? run * zStep : 0;          // 표지가 줄을 따라 나와 있는 깊이
       const rebound = Math.sin(Math.PI * clamp((phase - .55) / .45, 0, 1)) * kwPx * .10;
       const scale = blend(S.scale, c.hov);
-      const depth = blend(S.z + coverRun, c.z) + rebound + cameraDepth;
+      const depth = blend(S.z + coverRun + flyZ, c.z) + rebound + cameraDepth;
       c.mag = PERSP / (PERSP - depth);
 
       /* 접혀 있을 때 : 뒤 연들이 표지 뒤에서 살짝씩 비어져 나와 바람에 흔들린다.
@@ -2302,7 +2323,7 @@
          shift 는 원근의 중심이 화면 복판이라 생기는 몫이다 — 연이 복판에서
          벗어나 있으면 배율 차가 가장자리뿐 아니라 자리까지 밀어낸다. */
       const mCar = scale * PERSP / (PERSP - depth);
-      const fitK = mCar > 0 ? (S.scale * PERSP / (PERSP - (S.z + cameraDepth))) / mCar : 1;
+      const fitK = mCar > 0 ? (S.scale * PERSP / (PERSP - (S.z + cameraDepth + flyZ))) / mCar : 1;
       const fitShift = (hx + S.hx) * (fitK - 1) * RIB.w / kwPx;
       for (let k = 0; k < c.ribs.length; k++) {
         stepRib(c.ribs[k], now, wind, i, k, wavePower, waveGust, c.mot);
@@ -3372,6 +3393,18 @@
       // Move the scene towards the eye while retaining each kite's own depth.
       cameraDepth = PERSP * (1 - 1 / zoom);
     }
+    /* 실 풀기 : 손을 뗀 뒤에도 기세만큼 더 풀리다 멎는다. 펼쳐져 있으면 다 감는다 */
+    if (S.open) {
+      flyTarget = flyVel = 0;
+    } else if (flyVel && !flySwipe) {
+      flyTarget = clamp(flyTarget + flyVel * dt, 0, 1);
+      flyVel *= Math.exp(-dt / FLY.coast);
+      if (Math.abs(flyVel) < .01 || flyTarget === 0 || flyTarget === 1) flyVel = 0;
+    }
+    fly = smooth(fly, flyTarget, FLY.ease, dt, 'fly');
+    if (Math.abs(fly - flyTarget) < 1e-4 && Math.abs(V.fly || 0) < 1e-3) { fly = flyTarget;  V.fly = 0; }
+    flyZ = -FLY.depth * fly;
+    flyMag = PERSP / (PERSP - flyZ);
     S.sp = clamp(S.sp + dt * (S.open ? 1 : -CAR.closeRate) / SPAN, 0, 1);
     tie = smoothstep(.04, .35, S.sp);               // 펼쳐 연들이 실로 이어질수록 덜 돈다
 
@@ -3417,9 +3450,10 @@
     const flightMotion = 1 - (1 - windSway) * S.sp;
     const calm = (S.grab ? CFG.holdCalm : 1) * flightMotion;
 
-    const wind = reduce ? 0.45
+    const wind = (reduce ? 0.45
                : Math.max(0.22, (0.62 + 0.3 * fbm(T * 0.1, 11)
-                                 + CFG.gustWind * g1) * windGain);
+                                 + CFG.gustWind * g1) * windGain))
+               * (1 + FLY.wind * fly);                // 높이 날수록 바람을 더 받는다
     clothClock += dt * (0.7 + 0.5 * Math.min(wind, 2.4));
 
     /* 1. 연이 흘러다니는 궤적 — 느린 잡음.
@@ -3600,9 +3634,12 @@
                   0.32, dt, 'ccy');
     /* 줄을 따라 run 칸만큼 앞으로 나온다. 표지를 옮기면 뒤 연들은 표지에서
        한 칸씩 이어지므로 줄 전체가 같이 다가온다 (카메라가 줄을 타는 것과 같다) */
-    const hx = S.x + S.jx + S.cx - run * stepX, hy = S.y + S.jy + S.cy - run * stepY;
+    /* 실을 풀어 날린 만큼 하늘 위·바람 쪽으로 간다. 깊이(flyZ)만큼 원근에 줄어드니
+       화면에서 rise·drift 만큼 움직이도록 그 배율로 나눠 둔다 */
+    const flyX = CFG.windDir * FLY.drift * vw * fly / flyMag, flyY = -FLY.rise * vh * fly / flyMag;
+    const hx = S.x + S.jx + S.cx - run * stepX + flyX, hy = S.y + S.jy + S.cy - run * stepY + flyY;
 
-    const coverDepth = S.z + cameraDepth + (line ? run * zStep : 0);
+    const coverDepth = S.z + cameraDepth + flyZ + (line ? run * zStep : 0);
 
     /* 뒤 연을 끌어내면 줄에 매인 맨 앞 연도 그쪽으로 딸려 온다 (멀수록 덜).
        뒤 연들의 자리를 정하는 hx·hy 에는 넣지 않는다 — 넣으면 뒤 연들이
@@ -3622,7 +3659,8 @@
       `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) ` +
       `scale(${S.scale.toFixed(4)})`;
     // 표지가 얼마나 빨리 움직였는지 — 끌면 천이 끌리며 펄럭인다 (trackMotion)
-    trackMotion(S.mot || (S.mot = motionNew()), hx + S.hx + S.gx, hy + S.hy + S.gy, rz,
+    // 실을 풀어 멀어지는 건 손으로 휘두르는 게 아니라 천이 끌려 펄럭일 일이 아니다 (fly 몫은 뺀다)
+    trackMotion(S.mot || (S.mot = motionNew()), hx - flyX + S.hx + S.gx, hy - flyY + S.hy + S.gy, rz,
                 kwPx * S.scale, now, dt);
 
     /* 6. 꼬리 */
@@ -3679,6 +3717,16 @@
   // 연이 움직이는 동안에도 호버가 어긋나지 않게 매 프레임 직접 짚어본다
   // (브라우저의 enter/leave 는 포인터가 멈춰 있으면 갱신되지 않는다)
   const onMove = e => {
+    if (flySwipe?.id === e.pointerId) {
+      // 손가락을 올리면(화면을 아래로 스크롤하듯) 실이 풀린다
+      const nowT = performance.now(), dtm = Math.max(nowT - flySwipe.t, 1);
+      const step = -(e.clientY - flySwipe.lastY) / (FLY.swipe * vh);
+      flyTarget = clamp(flyTarget + step, 0, 1);
+      flySwipe.v = flySwipe.v * .5 + step / (dtm / 1000) * .5;
+      flySwipe.t = nowT;
+      flySwipe.lastY = e.clientY;
+      return;
+    }
     if (mobileSwipe?.id === e.pointerId) {
       const dx = e.clientX - mobileSwipe.x, dy = e.clientY - mobileSwipe.y;
       if (!mobileSwipe.scrolling && Math.max(Math.abs(dx), Math.abs(dy)) >= 8) {
@@ -3731,8 +3779,9 @@
 
     if (S.grab.kind === 'body') {                     // 연을 쥐면 연이 따라온다
       const [cx, cy] = centerOf();
-      S.grab.tx = (e.clientX - cx) / zoom - S.grab.offX;
-      S.grab.ty = (e.clientY - cy) / zoom - S.grab.offY;
+      // 멀리 날아가 있으면 원근에 줄어든 만큼 더 옮겨야 손가락 밑에 붙어 있다
+      S.grab.tx = S.grab.bx + ((e.clientX - cx) / zoom - S.grab.offX - S.grab.bx) / flyMag;
+      S.grab.ty = S.grab.by + ((e.clientY - cy) / zoom - S.grab.offY - S.grab.by) / flyMag;
     }                                                 // 천을 쥐면 aimTail 이 맡는다
 
     S.grab.moved = Math.max(S.grab.moved,
@@ -3806,7 +3855,17 @@
   let mobileSwipe = null;
 
   sky.addEventListener('wheel', e => {
-    if (!S.open || S.grab || carGrab || openIdx >= 0 || e.ctrlKey) return;
+    if (S.grab || carGrab || flySwipe || openIdx >= 0 || e.ctrlKey) return;
+    if (!S.open) {
+      // 접혀 있으면 실을 풀고(아래로) 감는다(위로)
+      if (e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .work')) return;
+      if (menu.querySelector('[aria-expanded="true"]') || !e.deltaY) return;
+      e.preventDefault();
+      const units = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? vh : 1;
+      flyVel = 0;
+      flyTarget = clamp(flyTarget + clamp(e.deltaY * units, -240, 240) / FLY.wheel, 0, 1);
+      return;
+    }
     if (!lineMode() && S.sp < 1) return;
     if (e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .work')) return;
     if (menu.querySelector('[aria-expanded="true"]') || !e.deltaY) return;
@@ -3830,7 +3889,7 @@
   });
 
   sky.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0 || S.grab || carGrab || mobileSwipe) return;
+    if (!e.isPrimary || e.button !== 0 || S.grab || carGrab || mobileSwipe || flySwipe) return;
     if (openIdx >= 0 || e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .reel')) return;
     if (menuToggle.getAttribute('aria-expanded') === 'true') return;
     if (lineMode() && S.open) {
@@ -3841,6 +3900,15 @@
     const body = onBody(e.clientX, e.clientY);
     const hit  = body ? null : tailHit(e.clientX, e.clientY);
     if (!body && !hit) {
+      // 접혀 있을 때 빈 하늘을 위아래로 쓸면 실을 풀고 감는다
+      if (!S.open) {
+        flySwipe = { id: e.pointerId, lastY: e.clientY, t: performance.now(), v: 0 };
+        flyVel = 0;
+        hint.classList.add('gone');
+        try { sky.setPointerCapture(e.pointerId); } catch (_) { /* 포인터가 이미 떠난 경우 */ }
+        e.preventDefault();
+        return;
+      }
       const ci = carAt(e.clientX, e.clientY);        // 뒤 연을 눌렀나
       if (ci >= 0) {
         // 톡 누르면 설명창, 쥐고 끌면 맨 앞 연처럼 손을 따라온다
@@ -3872,6 +3940,7 @@
       offX: (e.clientX - cx) / zoom - (S.x + S.jx),
       offY: (e.clientY - cy) / zoom - (S.y + S.jy),
       tx: S.x, ty: S.y,
+      bx: S.x + S.jx, by: S.y + S.jy,
       rope: hit ? hit.rope : 0,
       node: hit ? hit.node : 0,
       tip: null, spin: 0, last: performance.now(),
@@ -3885,6 +3954,13 @@
     if (!e.isPrimary) return;
     liftTouch(e);
     const released = e.type === 'pointerup';
+    if (flySwipe?.id === e.pointerId) {
+      const { v, t } = flySwipe;
+      flySwipe = null;
+      // 멈췄다 뗀 손가락은 기세가 없다
+      flyVel = released && performance.now() - t < 90 ? clamp(v, -3, 3) : 0;
+      return;
+    }
     if (mobileSwipe?.id === e.pointerId) {
       const { scrolling, v, t } = mobileSwipe;
       mobileSwipe = null;
@@ -3957,6 +4033,7 @@
                     toggle() { toggleTrain(); },
                     carAt, openWork, closeWork, sheets, drawSheet, BEND,
                     get openIdx() { return openIdx; },
+                    get fly() { return { fly, flyTarget, flyVel, flyZ, flyMag }; },
                     get step() { return [stepX, stepY, zHead, zStep, tiltCap]; } };
 
   measure();
