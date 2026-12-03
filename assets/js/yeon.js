@@ -1547,6 +1547,71 @@
   /* 펼치기 / 접기 */
   const SPAN = CAR.open + CAR.stagger * (cars.length - 1);
   const easeOut = p => 1 - Math.pow(1 - p, 3);
+  /* 연줄과 얼레 — 접혀 있는 첫 화면에서 '이 책을 날리면 된다' 를 알려 준다.
+     책 아래 매듭(.kite-knot)에서 왼쪽 아래 얼레까지 연줄이 처져 바람에
+     흔들린다. 책이 흘러다니며 줄이 늘고 줄 때마다 얼레가 그만큼 풀리고
+     감긴다. 얼레를 누르면(당기면) 얼레가 휙 풀리며 책이 펼쳐진다.
+     펼쳐져 있는 동안엔 줄도 얼레도 걷어 둔다.
+     매듭 자리는 프레임 첫머리에 읽는다 — 앞 프레임이 이미 그려진 뒤라
+     스타일을 다시 계산하게 만들지 않는다.
+       thread : 감긴 실의 반지름, top : 실이 풀려 나가는 자리 (얼레 그림 좌표)
+       show·hide : 줄이 나타나고 걷히는 시간(초), delay : 처음 나타나기까지(초)
+       kick : 당겼을 때 얼레가 풀리는 빠르기 (도/초) */
+  const reel = document.getElementById('reel');
+  const kiteLine = document.getElementById('kiteLine');
+  const linePath = kiteLine && kiteLine.querySelector('path');
+  const knot = kite.querySelector('.kite-knot');
+  const reelWheel = reel && reel.querySelector('.reel-wheel');
+  const reelArt = reel && reel.querySelector('svg');
+  const REEL = { thread: 14, top: 18, w: 64, h: 80, show: .35, hide: .08, delay: .6, kick: 1100 };
+  let lineShown = 0, reelAngle = 0, reelLen = -1, reelSpin = 0, reelAway = null;
+  let reelFrom = null, skyAt = null;
+  const flyReel = () => {
+    reelSpin = REEL.kick;
+    if (reel) reel.classList.add('flown');           // 한 번 날려 봤으면 문구는 걷는다
+  };
+  const drawKiteLine = (T, dt) => {
+    if (!reel || !linePath || !knot) return;
+    const want = !S.open && S.sp <= 0 && T > REEL.delay;
+    lineShown += ((want ? 1 : 0) - lineShown) * (1 - Math.exp(-dt / (want ? REEL.show : REEL.hide)));
+    if (reelAway !== !want) {
+      reelAway = !want;
+      reel.classList.toggle('away', reelAway);
+      reel.tabIndex = reelAway ? -1 : 0;
+    }
+    if (!want && lineShown < .005) {
+      if (kiteLine.style.opacity !== '0') kiteLine.style.opacity = '0';
+      reelLen = -1;
+      return;
+    }
+    if (!skyAt) {
+      const a = reelArt.getBoundingClientRect(), b = sky.getBoundingClientRect();
+      reelFrom = [a.left + a.width * .5, a.top + a.height * REEL.top / REEL.h, a.width * REEL.thread / REEL.w];
+      skyAt = [b.left, b.top];
+    }
+    const k = knot.getBoundingClientRect();
+    const x0 = reelFrom[0] - skyAt[0], y0 = reelFrom[1] - skyAt[1];
+    const x1 = k.left - skyAt[0], y1 = k.top - skyAt[1];
+    const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1;
+    // 줄은 땅 쪽으로 처진다. 바람이 세면 팽팽해지고, 바람결에 살짝 출렁인다
+    let nx = -dy / len, ny = dx / len;
+    if (ny < 0) { nx = -nx; ny = -ny; }
+    const sway = reduce ? 0 : Math.sin(T * .9) * .6 + Math.sin(T * 2.3 + 1) * .4;
+    const sag = len * (.06 + .02 * sway) / (.8 + .2 * windGain);
+    const cx = (x0 + x1) / 2 + nx * sag + CFG.windDir * windGain * len * .012 * sway;
+    const cy = (y0 + y1) / 2 + ny * sag;
+    linePath.setAttribute('d', `M${x0.toFixed(1)},${y0.toFixed(1)}Q${cx.toFixed(1)},${cy.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`);
+    kiteLine.style.opacity = lineShown.toFixed(3);
+    // 줄이 늘고 준 만큼 얼레가 풀리고 감긴다 (당기면 휙 풀린다)
+    if (reelLen >= 0) reelAngle += (len - reelLen) / reelFrom[2] * 180 / Math.PI;
+    reelLen = len;
+    reelAngle = (reelAngle + reelSpin * dt) % 360;
+    reelSpin *= Math.exp(-dt * 2.2);
+    reelWheel.style.transform = `rotate(${reelAngle.toFixed(1)}deg)`;
+  };
+  if (reel) reel.addEventListener('click', () => { if (!S.open) toggleTrain(); });
+  window.addEventListener('resize', () => { skyAt = null; });
+
   let hintTimer = 0;
   let zoom = 1, targetZoom = 1, cameraDepth = 0;
 
@@ -1557,6 +1622,7 @@
     pageMode.hidden = !S.open;
     if (!S.open) pageModeStatus.textContent = '';
     if (S.open) {
+      flyReel();
       if (menu.querySelector('[aria-expanded="true"]')) selectMenu(null);
       loadPosters();
       train.classList.add('live');                  // 이때만 포스터를 레이어로
@@ -3186,6 +3252,7 @@
     const dt = clamp((now - (last || now)) / 1000, 0.001, 0.05);
     last = now;
     const T = now / 1000;
+    drawKiteLine(T, dt);                            // 앞 프레임이 그려진 자리를 먼저 읽는다
     if (zoom !== targetZoom) {
       zoom += (targetZoom - zoom) * (reduce ? 1 : 1 - Math.exp(-dt * 12));
       if (Math.abs(targetZoom - zoom) < .001) zoom = targetZoom;
@@ -3647,7 +3714,7 @@
 
   sky.addEventListener('pointerdown', e => {
     if (!e.isPrimary || e.button !== 0 || S.grab || carGrab || mobileSwipe) return;
-    if (openIdx >= 0 || e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode')) return;
+    if (openIdx >= 0 || e.target.closest('.menu-toggle, .yeon-menu, .info-panel, .page-mode, .reel')) return;
     if (menuToggle.getAttribute('aria-expanded') === 'true') return;
     if (lineMode() && S.open) {
       runVel = 0;                                   // 미끄러지던 줄은 손이 닿으면 멎는다

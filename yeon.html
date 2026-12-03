@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#5361cc">
   <title>연 — domodachill</title>
   <meta name="description" content="domodachill 프로젝트 — 연">
-  <link rel="stylesheet" href="assets/css/yeon.css?v=48">
+  <link rel="stylesheet" href="assets/css/yeon.css?v=50">
 
   <!-- Adobe Fonts : proxima-nova-hangeul, adobe-garamond-pro -->
   <script>
@@ -94,6 +94,8 @@
         <div class="edge side fore"    aria-hidden="true"></div>
         <div class="edge cap  cap-top" aria-hidden="true"></div>
         <div class="edge cap  cap-bot" aria-hidden="true"></div>
+        <!-- 연줄이 매인 자리 (책 아래 가운데). JS 가 화면 위치만 읽는다 -->
+        <span class="kite-knot" aria-hidden="true"></span>
 
         <!-- 꼬리를 뺐다.
 
@@ -109,6 +111,24 @@
         -->
       </div>
     </div>
+    <!-- 연줄과 얼레 : 접혀 있을 때 책에서 얼레까지 줄이 이어진다 (줄은 JS 가 그린다).
+         얼레를 누르면 책이 펼쳐진다 -->
+    <svg class="kite-line" id="kiteLine" aria-hidden="true"><path/></svg>
+    <button class="reel" id="reel" type="button" aria-label="책 펼치기">
+      <svg viewBox="0 0 64 80" aria-hidden="true">
+        <rect class="reel-grip" x="29.5" y="30" width="5" height="48" rx="2.5"/>
+        <g class="reel-wheel">
+          <circle class="reel-thread" cx="32" cy="32" r="14"/>
+          <circle class="reel-wind" cx="32" cy="32" r="11"/>
+          <circle class="reel-wind" cx="32" cy="32" r="8"/>
+          <path class="reel-frame" d="M32 8L52.8 20L52.8 44L32 56L11.2 44L11.2 20Z"/>
+          <path class="reel-spoke" d="M32 8V56M52.8 20L11.2 44M52.8 44L11.2 20"/>
+          <circle class="reel-hub" cx="32" cy="32" r="4.2"/>
+        </g>
+      </svg>
+      <span class="reel-cue">당겨서 날리기</span>
+    </button>
+
     <!-- 작품 설명 : 뒤 연을 누르면 포스터가 커지면서 열린다 -->
     <dialog class="work" id="work" aria-labelledby="workTitle">
       <button class="work-x" id="workX" type="button" aria-label="닫기" autofocus></button>
@@ -134,7 +154,7 @@
   <script src="assets/js/sky.js?v=4"></script>
   <script src="assets/js/weather.js?v=3"></script>
   <script src="assets/js/works.js"></script>
-  <script src="assets/js/yeon.js?v=57"></script>
+  <script src="assets/js/yeon.js?v=58"></script>
 
   <!-- 주소에 ?debug=1 을 붙이면 하늘 테스트용 시간바를 띄운다. -->
   <script>
