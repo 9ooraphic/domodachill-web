@@ -811,10 +811,11 @@
      길이는 모두 연 폭 단위다.
        top·bottom : 반달살이 가운데에서 내려오는/올라오는 깊이 (연 높이 대비)
        rod        : 살 굵기의 절반
-       hold       : 살이 천을 붙드는 거리. 살 위에선 천이 움직이지 않고,
-                    이만큼 떨어지면 바람을 다 받는다
+       grip       : 천이 살에 착 붙어 꼼짝 않는 폭 (살 한가운데에서, 살 굵기보다 조금 넓게)
+       hold       : 살에서 이만큼만 떨어지면 천이 바람을 다 받는다.
+                    좁을수록 살이 붙은 자리만 붙들리고 나머지는 다 흔들린다
      천이 휘는 식(CLOTH)은 메시(셰이더)와 띠(pageWave)가 똑같이 쓴다. */
-  const SPAR = { top: .26, bottom: .30, rod: .0105, hold: .2 };
+  const SPAR = { top: .26, bottom: .30, rod: .0105, grip: .0126, hold: .075 };
   const smoothstep = (a, b, x) => {
     const t = clamp((x - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
@@ -825,17 +826,17 @@
     const k = Math.max(Math.hypot(qx, qy), 1e-3);
     return (k - 1) / Math.max(Math.hypot(qx / rx, qy / ry) / k, 1e-3);
   };
-  // 이 자리의 천이 바람을 얼마나 받는지 — 살 위 0, 살에서 hold 만큼 떨어지면 1
+  // 이 자리의 천이 바람을 얼마나 받는지 — 살이 붙은 자리(grip) 0, 살에서 hold 만큼 떨어지면 1
   const sparFree = (u, v, aspect) => {
     const px = u - .5, py = (v - .5) * aspect, ax = .5 - SPAR.rod * 1.3;
-    return smoothstep(0, SPAR.hold, Math.abs(px))
-         * smoothstep(0, SPAR.hold, Math.abs(arcDist(px, py, 0, -.5 * aspect, ax, SPAR.top * aspect)))
-         * smoothstep(0, SPAR.hold, Math.abs(arcDist(px, py, 0, .5 * aspect, ax, SPAR.bottom * aspect)));
+    return smoothstep(SPAR.grip, SPAR.hold, Math.abs(px))
+         * smoothstep(SPAR.grip, SPAR.hold, Math.abs(arcDist(px, py, 0, -.5 * aspect, ax, SPAR.top * aspect)))
+         * smoothstep(SPAR.grip, SPAR.hold, Math.abs(arcDist(px, py, 0, .5 * aspect, ax, SPAR.bottom * aspect)));
   };
   /* 천의 결 — 연살에 매달린 천이 바람에 펄럭이는 모양 (결의 세기 단위).
      포스터 메시·표지 메시 셰이더(CLOTH_GLSL)와 띠(pageWave·coverSurface)가 같은 식을 쓴다.
-       살 위 천은 붙들려 꼼짝 않는다 (sparFree).
-       살에서 멀어질수록 크게 흔들린다 (reach) — 가운데살에서 가장 먼
+       살이 붙은 자리의 천만 착 붙들려 꼼짝 않고 (sparFree), 살 바로 옆부터는
+       다 흔들린다. 살에서 멀수록 더 크게 흔들려 (reach) — 가운데살에서 가장 먼
        양옆 가장자리가 살에 매달린 채 제일 크게 펄럭인다.
        물결은 가운데살에서 양옆 가장자리로 흘러 나간다. 큰 물결(swell) 위에
        잔물결(chop)과 가장자리를 훑는 떨림(snap)이 얹힌다. 잔물결과 떨림은
@@ -844,24 +845,24 @@
        펄럭이는 가장자리는 옆으로도 오므라들었다 풀렸다 한다 (shift) —
        정면에서 봐도 천의 윤곽이 흔들려 보이도록.
      ph 는 천의 시계(clothClock) * 3 + 연마다 다른 seed. */
-  const CLOTH = { reach: 1.8, billow: .55, chop: .3, snap: .4 };
+  const CLOTH = { reach: 1.2, billow: .55, chop: .3, snap: .4 };
   const clothWave = (u, v, ph, gust, aspect) => {
     const px = u - .5, py = (v - .5) * aspect, ax = .5 - SPAR.rod * 1.3;
     const dx = Math.abs(px);
     const dt = Math.abs(arcDist(px, py, 0, -.5 * aspect, ax, SPAR.top * aspect));
     const db = Math.abs(arcDist(px, py, 0, .5 * aspect, ax, SPAR.bottom * aspect));
-    const free = smoothstep(0, SPAR.hold, dx) * smoothstep(0, SPAR.hold, dt) * smoothstep(0, SPAR.hold, db);
-    const hang = free * (.5 + CLOTH.reach * Math.min(dx, dt, db, .4));
+    const free = smoothstep(SPAR.grip, SPAR.hold, dx) * smoothstep(SPAR.grip, SPAR.hold, dt) * smoothstep(SPAR.grip, SPAR.hold, db);
+    const hang = free * (.75 + CLOTH.reach * Math.min(dx, dt, db, .4));
     const side = px < 0 ? -1 : 1, outer = dx * 2;
     const swell = dx * 9 + v * 1.6 - ph + side * .9;
     const chop = Math.sin(dx * 15 - v * 5 - ph * 1.8 + side * 2.3);
     const snap = Math.sin(dx * 26 + v * 10 - ph * 3.1) * (.55 + .45 * Math.sin(ph * .53 + v * 2.7 + side));
     const breathe = .7 + .3 * Math.sin(ph * .41 + v * 2 + side * .6);
-    const flap = (.4 + .7 * outer) * (Math.sin(swell) + CLOTH.chop * (.6 + .9 * gust) * chop)
+    const flap = (.6 + .5 * outer) * (Math.sin(swell) + CLOTH.chop * (.6 + .9 * gust) * chop)
                + CLOTH.snap * gust * outer * snap;
     return {
       depth: hang * flap - CLOTH.billow * free * breathe,
-      rise:  hang * outer * (.2 * Math.sin(swell + .85) + .05 * gust * snap),
+      rise:  hang * (.3 + .7 * outer) * (.2 * Math.sin(swell + .85) + .05 * gust * snap),
       shift: side * hang * outer * (.22 * Math.sin(swell + 1.7) - .06)
     };
   };
@@ -918,11 +919,11 @@
             arcDist(p, vec2(0., -.5*aspect), vec2(ax, SPAR_TOP*aspect)),
             arcDist(p, vec2(0.,  .5*aspect), vec2(ax, SPAR_BOTTOM*aspect)));
         }
-        // 이 자리의 천이 바람을 얼마나 받는지 — 살 위 0, 살에서 멀어지면 1
+        // 이 자리의 천이 바람을 얼마나 받는지 — 살이 붙은 자리 0, 살에서 조금만 떨어져도 1
         float sparFree(vec2 t) {
           vec3 d = abs(sparDists(t));
-          float hold = ${glNum(SPAR.hold)};
-          return smoothstep(0., hold, d.x) * smoothstep(0., hold, d.y) * smoothstep(0., hold, d.z);
+          float grip = ${glNum(SPAR.grip)}, hold = ${glNum(SPAR.hold)};
+          return smoothstep(grip, hold, d.x) * smoothstep(grip, hold, d.y) * smoothstep(grip, hold, d.z);
         }
         // 살이 종이에 드리운 그림자 (살보다 살짝 아래로, 넓고 흐리게)
         float sparShadow(vec2 t) {
@@ -936,17 +937,17 @@
         vec3 clothWave(vec2 t, float ph, float gust) {
           vec3 d = abs(sparDists(t));
           float free = sparFree(t);
-          float hang = free * (.5 + ${glNum(CLOTH.reach)} * min(min(d.x, min(d.y, d.z)), .4));
+          float hang = free * (.75 + ${glNum(CLOTH.reach)} * min(min(d.x, min(d.y, d.z)), .4));
           float side = t.x < .5 ? -1. : 1.;
           float outer = d.x * 2.;
           float swell = d.x*9. + t.y*1.6 - ph + side*.9;
           float chop = sin(d.x*15. - t.y*5. - ph*1.8 + side*2.3);
           float snap = sin(d.x*26. + t.y*10. - ph*3.1) * (.55 + .45*sin(ph*.53 + t.y*2.7 + side));
           float breathe = .7 + .3*sin(ph*.41 + t.y*2. + side*.6);
-          float flap = (.4 + .7*outer) * (sin(swell) + ${glNum(CLOTH.chop)}*(.6 + .9*gust)*chop)
+          float flap = (.6 + .5*outer) * (sin(swell) + ${glNum(CLOTH.chop)}*(.6 + .9*gust)*chop)
                      + ${glNum(CLOTH.snap)} * gust * outer * snap;
           return vec3(hang*flap - ${glNum(CLOTH.billow)}*free*breathe,
-                      hang*outer*(.2*sin(swell + .85) + .05*gust*snap),
+                      hang*(.3 + .7*outer)*(.2*sin(swell + .85) + .05*gust*snap),
                       side*hang*outer*(.22*sin(swell + 1.7) - .06));
         }`;
 
@@ -2370,7 +2371,7 @@
     if (!program) return;
     gl.useProgram(program);
     const tubes = makeSparTubes(gl, head);
-    const cols = 48, rows = 32, coords = [], indices = [];
+    const cols = 64, rows = 64, coords = [], indices = [];
     const layerSize = (rows + 1) * (cols + 1);
     for (const layer of [0, 1]) {
       for (let y = 0; y <= rows; y++) {
@@ -2586,7 +2587,7 @@
     gl.enable(gl.DEPTH_TEST);
 
     // 살이 붙든 자리와 부푼 칸이 또렷이 갈리도록 결을 촘촘히 나눈다
-    const columns = 36, rows = 50;
+    const columns = 48, rows = 66;
     const points = [], triangles = [];
     for (let y = 0; y <= rows; y++) {
       for (let x = 0; x <= columns; x++) {
