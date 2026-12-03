@@ -2232,7 +2232,6 @@
   // A shared grid keeps the printed artwork attached to the cloth as it twists.
   function createFabricPanel(clothPanel) {
     const clothContent = clothPanel.querySelector('.info-content');
-    const paragraph = clothContent.querySelector('p');
     const columns = 24, rows = 14, stride = columns + 1;
     const vertices = new Float32Array(stride * (rows + 1) * 5);
     let patchWidth = 0, patchHeight = 0;
@@ -2309,7 +2308,8 @@
       const ctx = paper.getContext('2d');
       if (!ctx) return;
       const logo = clothContent.querySelector('img');
-      let dirty = true;
+      const paragraph = clothContent.querySelector('p');
+      let dirty = true, printed = false;
       const invalidate = () => { dirty = true; };
       new ResizeObserver(invalidate).observe(clothContent);
       mobileMenu.addEventListener('change', invalidate);
@@ -2318,8 +2318,8 @@
       document.fonts.addEventListener('loadingdone', invalidate);
       canvas.addEventListener('webglcontextlost', () => clothPanel.classList.remove('has-cloth'));
 
-      // The mobile paragraph stays in the DOM above the printed artwork.
-      // Desktop keeps the paragraph in the cloth texture.
+      // Read line breaks from the original accessible paragraph and print them
+      // into the cloth, so the words bend and shade with every fold.
       function updatePrint() {
         const w = clothPanel.offsetWidth, h = clothPanel.offsetHeight;
         const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
@@ -2333,24 +2333,24 @@
         const origin = clothContent.getBoundingClientRect();
         const image = logo.getBoundingClientRect();
         if (logo.naturalWidth) ctx.drawImage(logo, image.left - origin.left, image.top - origin.top, image.width, image.height);
-        if (!mobileMenu.matches) {
-          const font = getComputedStyle(paragraph);
-          ctx.font = font.fontWeight + ' ' + font.fontSize + ' ' + font.fontFamily;
-          ctx.fillStyle = font.color;
-          const metrics = ctx.measureText('한글');
-          const ascent = metrics.fontBoundingBoxAscent ?? parseFloat(font.fontSize);
-          const descent = metrics.fontBoundingBoxDescent ?? 0;
-          const node = paragraph.firstChild;
-          const range = document.createRange();
-          let offset = 0;
-          for (const char of node.textContent) {
-            range.setStart(node, offset);
-            offset += char.length;
-            range.setEnd(node, offset);
-            const r = range.getBoundingClientRect();
-            const baseline = r.top - origin.top + (r.height + ascent - descent) / 2;
-            ctx.fillText(char, r.left - origin.left, baseline);
-          }
+        const font = getComputedStyle(paragraph);
+        ctx.font = font.fontWeight + ' ' + font.fontSize + ' ' + font.fontFamily;
+        ctx.fillStyle = font.color;
+        const metrics = ctx.measureText('한글');
+        const ascent = metrics.fontBoundingBoxAscent ?? parseFloat(font.fontSize);
+        const descent = metrics.fontBoundingBoxDescent ?? 0;
+        const node = paragraph.firstChild;
+        const range = document.createRange();
+        let offset = 0;
+        for (const char of node.textContent) {
+          range.setStart(node, offset);
+          offset += char.length;
+          range.setEnd(node, offset);
+          if (/^[\s\u200b]$/.test(char)) continue;
+          const r = range.getBoundingClientRect();
+          const baseline = r.top - origin.top + (r.height + ascent - descent) / 2;
+          // 캔버스 글꼴이 조금 넓게 나와도 옆 글자를 덮지 않게 제 칸 너비에 맞춘다.
+          ctx.fillText(char, r.left - origin.left, baseline, r.width + .5);
         }
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, paper);
         const margin = parseFloat(getComputedStyle(canvas).getPropertyValue('--cloth-padding'));
@@ -2360,17 +2360,25 @@
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.uniform2f(size, canvasWidth, canvasHeight);
         gl.uniform1f(padding, margin);
+        printed = true;
         dirty = false;
       }
 
-      return () => {
+      // 돌아가며 날아가는 동안 잰 글자 자리는 비뚤어지니, 제자리에 있을 때 다시 찍는다.
+      const level = () => getComputedStyle(clothPanel).transform === 'none';
+      const draw = () => {
         if (gl.isContextLost()) return;
-        if (dirty) updatePrint();
+        if (dirty && (!printed || level())) updatePrint();
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
         clothPanel.classList.add('has-cloth');
       };
+      // 닫혀 있는 동안 미리 찍어 두면 날아 들어오는 첫 장면부터 글이 천에 있다.
+      draw.prepare = () => {
+        if (dirty && !gl.isContextLost() && level()) updatePrint();
+      };
+      return draw;
     }
 
     let trailingWind = 0, lastFrame = 0, gripX = null, drag = 0, dragRate = 0;
@@ -2384,6 +2392,7 @@
         lastFrame = 0;
         gripX = hemY = null;
         drag = dragRate = sag = sagRate = shiver = 0;
+        drawFabric?.prepare();
         return;
       }
       const dt = lastFrame ? Math.min(time - lastFrame, .05) : 0;
@@ -2485,21 +2494,6 @@
       }
 
       drawFabric();
-      if (pinCorner) {
-        // Follow the cloth edge without bending or scaling the text itself.
-        const left = paragraph.offsetLeft;
-        const right = left + paragraph.offsetWidth;
-        const topRow = clamp(Math.floor(paragraph.offsetTop / patchHeight), 0, rows);
-        const bottomRow = clamp(Math.ceil((paragraph.offsetTop + paragraph.offsetHeight) / patchHeight), topRow, rows);
-        let minShift = -Infinity, maxShift = Infinity;
-        for (let row = topRow; row <= bottomRow; row++) {
-          const edge = row * stride * 5;
-          minShift = Math.max(minShift, vertices[edge] + 5 - left);
-          maxShift = Math.min(maxShift, vertices[edge + columns * 5] - 5 - right);
-        }
-        const shift = minShift <= maxShift ? clamp(0, minShift, maxShift) : (minShift + maxShift) / 2;
-        paragraph.style.setProperty('--cloth-text-shift', shift.toFixed(2) + 'px');
-      }
     };
   }
 

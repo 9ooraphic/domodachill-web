@@ -1013,14 +1013,6 @@ body:has(.page-mode:not([hidden])) .skydbg { bottom: calc(max(20px, env(safe-are
     text-align: start;
     text-justify: auto;
   }
-  /* 천의 사진은 캔버스에서, 글은 그 위에서 브라우저가 직접 그린다. */
-  .has-cloth > .info-content { opacity: 1; }
-  .has-cloth .info-image { opacity: 0; }
-  .has-cloth .info-content p {
-    position: relative;
-    z-index: 1;
-    transform: translateX(var(--cloth-text-shift, 0px));
-  }
   /* 끌려 늘어난 몸통이 잘리지 않을 만큼 여유를 둔다 */
   .cloth-surface { --cloth-padding: 140px; }
 }
