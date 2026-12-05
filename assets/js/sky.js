@@ -489,8 +489,15 @@
       bot = cover(bot, d, d[3]);
     }
     const t = rgbCss(top), b = rgbCss(bot);
-    if (t + b === edgeKey && (!touchSafari || (edgeBot && edgeBot.isConnected))) return;
-    edgeKey = t + b;
+    /* 작품 창(<dialog>)은 showModal 로 맨 위 층(top layer)에 뜬다. 그러면 body 에
+       붙은 아래 띠가 창 밑에 깔리고, Safari 는 창의 반투명 바탕색을 대신 읽어
+       주소창 둘레를 창 아래끝과 다른 색으로 칠한다. 창이 떠 있는 동안에는 띠를
+       창 안에 넣어 맨 위 층에 같이 올린다 (색 b 에는 창의 막이 이미 얹혀 있다) */
+    const work = document.getElementById('work');
+    const host = work && work.open && work.classList.contains('on') ? work : document.body;
+    const key = t + b + (host === document.body ? '' : '|work');
+    if (key === edgeKey && (!touchSafari || (edgeBot && edgeBot.parentNode === host))) return;
+    edgeKey = key;
 
     /* 맥 Safari 탭 막대, iOS 18 이하 Safari 상태바, 안드로이드 Chrome 주소창은
        theme-color 로 칠한다. 하늘 맨 위 색과 같게 두어 화면 위끝에 띠가 안 보이게 한다 */
@@ -510,7 +517,8 @@
     if (!touchSafari) return;
     const nb = makeEdge('bottom');
     nb.style.backgroundColor = b;
-    if (edgeBot) edgeBot.replaceWith(nb); else document.body.append(nb);
+    if (edgeBot) edgeBot.remove();
+    host.append(nb);
     edgeBot = nb;
   }
 
