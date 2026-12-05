@@ -888,7 +888,9 @@ body {
   display: block;
   width: var(--reel-c);
   height: var(--reel-c);
-  filter: drop-shadow(0 4px 8px rgb(20 30 60 / .28));
+  /* 얼레는 화면 아래 끝에 붙어 있다. 그림자가 길면 아이폰 사파리의
+     하단 바에 아랫부분이 잘려 보이므로 짧고 얕게 둔다 (예전 0 4px 8px / .28) */
+  filter: drop-shadow(0 2px 3px rgb(20 30 60 / .24));
   pointer-events: none;
 }
 
