@@ -1270,3 +1270,10 @@ body .skydbg-open {
     .info-panel { max-height: min(100svh - 112px, 2 * 100svh - 100lvh - 40px); }
   }
 }
+
+/* 손가락·마우스로 다니는 동안에는 포커스 테두리를 그리지 않는다 (키보드로 다닐 때만).
+   작품 창을 닫으면 포커스가 맨 앞 연 버튼으로 돌아가며 테두리가 이어 그려져,
+   연을 따라 기운 흰 네모처럼 보였다. html.by-pointer 는 yeon.js 가 단다.
+   다른 :focus-visible 규칙보다 뒤에 두어야 이긴다 (파일 맨 끝) */
+html.by-pointer :focus-visible,
+html.by-pointer .reel:focus-visible .reel-3d { outline: none; }

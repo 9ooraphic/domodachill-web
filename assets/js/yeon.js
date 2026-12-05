@@ -24,6 +24,19 @@
 
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  /* 포커스 테두리는 키보드로 다닐 때만 그린다.
+     작품 창을 닫으면 포커스가 맨 앞 연 버튼(#kiteToggle)으로 돌아가는데,
+     브라우저는 창의 ✕ 가 테두리를 달고 있었으면 돌아간 자리에도 테두리를
+     이어 그린다. 그 테두리가 연을 따라 3D 로 기울어 흰 네모처럼 보였다
+     (모바일 Safari 에서 잘 보인다). 손가락·마우스로 누르면 html 에
+     .by-pointer 를 달아 테두리를 숨기고(yeon.css), 키를 누르면 뗀다. */
+  const rootEl = document.documentElement;
+  window.addEventListener('pointerdown', () => rootEl.classList.add('by-pointer'),
+                          { capture: true, passive: true });
+  window.addEventListener('keydown', e => {
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) rootEl.classList.remove('by-pointer');
+  }, true);
+
   const menu = sky.querySelector('.yeon-menu');
   const menuToggle = document.getElementById('menuToggle');
   const mobileMenu = window.matchMedia('(max-width: 760px)');
