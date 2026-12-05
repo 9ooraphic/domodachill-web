@@ -2595,24 +2595,81 @@
     }
   });
 
-  // 지금 커서 밑에 있는 뒤 연 (앞에서부터 찾는다 — 앞 연이 뒤를 가리므로)
+  /* 연의 화면 모양 ----------------------------------------------
+     연은 비스듬히 돌려 세워져 있어서 화면에는 사다리꼴로 찍힌다.
+     getBoundingClientRect 는 그 사다리꼴을 감싸는 네모를 돌려주는데,
+     줄연은 서로 겹쳐 서 있어서 앞 연 네모의 빈 모서리가 뒤 연의 보이는
+     자리를 가로챈다 (뒤 연에 커서를 올려도 앞 연이 반응한다).
+     그래서 네 모서리를 부모의 원근(perspective)으로 직접 투영해 짚는다.
+     부모(box)는 2D 로만 옮겨져 있어야 한다 (.stage 는 translateY 뿐이다). */
+  const viewOf = box => {
+    const cs = getComputedStyle(box), at = box.getBoundingClientRect();
+    const [ox, oy] = cs.perspectiveOrigin.split(' ').map(parseFloat);
+    return { d: parseFloat(cs.perspective) || 0, ox, oy, left: at.left, top: at.top };
+  };
+  // 판(el) 안의 l·t·r·b 영역(px, 왼쪽 위 = 0)이 화면에 찍히는 네 꼭짓점. 판의 transform-origin 은 가운데다
+  const quadOf = (el, v, l = 0, t = 0, r = el.offsetWidth, b = el.offsetHeight) => {
+    const hw = el.offsetWidth / 2, hh = el.offsetHeight / 2;
+    const persp = new DOMMatrix([1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, v.d ? -1 / v.d : 0,  0, 0, 0, 1]);
+    const m = new DOMMatrix().translate(v.ox, v.oy).multiply(persp)
+      .translate(el.offsetLeft + hw - v.ox, el.offsetTop + hh - v.oy)
+      .multiply(el.style.transform ? new DOMMatrix(el.style.transform) : new DOMMatrix())
+      .translate(-hw, -hh);
+    const q = [];
+    for (const [x, y] of [[l, t], [r, t], [r, b], [l, b]]) {
+      const p = m.transformPoint(new DOMPoint(x, y, 0, 1));
+      if (p.w <= 0) return null;                      // 눈 뒤로 넘어갔다
+      q.push([v.left + p.x / p.w, v.top + p.y / p.w]);
+    }
+    return q;
+  };
+  // 점이 볼록 사각형 안에 있나 (뒤집혀 보여 꼭짓점 순서가 거꾸로 돌아도 된다)
+  const inQuad = (x, y, q) => {
+    if (!q) return false;
+    let sign = 0;
+    for (let k = 0; k < 4; k++) {
+      const [ax, ay] = q[k], [bx, by] = q[(k + 1) % 4];
+      const s = Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
+      if (!s) continue;
+      if (sign && s !== sign) return false;
+      sign = s;
+    }
+    return sign !== 0;
+  };
+  const boxOf = q => {
+    const xs = q.map(p => p[0]), ys = q.map(p => p[1]);
+    const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  };
+
+  /* 지금 커서 밑에 있는 뒤 연 (앞에서부터 찾는다 — 앞 연이 뒤를 가리므로)
+
+     커서가 올라간 연은 오른쪽 위로 빠져나오며 바로 뒤 연의 보이는 자리를
+     덮는다. 그 빠져나온 모습으로 짚으면, 뒤 연으로 옮겨 가려는 커서를
+     빠져나온 연이 계속 붙잡아서 다음 연이 잘 안 잡힌다. 그래서 모든 연을
+     빠져나오기 전의 '제자리' 로 짚는다. 제자리는 누가 집혔든 그대로라서
+     커서가 가만히 있으면 집힌 연도 바뀌지 않는다 (들락날락 떨지 않는다).
+     어느 제자리에도 없지만 빠져나온 연 위에 있으면 그 연을 계속 쥔다
+     — 맨 뒤 연처럼 뒤에 아무것도 없는 쪽으로 나온 자리다. */
   const carAt = (x, y) => {
     if (S.sp < 0.9 || openIdx >= 0 || !work) return -1;
-    /* 빠져나온 연은 제자리를 비우고 옆으로 가 있다. 그 빈자리에 커서가 남아
-       있어도 계속 집혀 있게 해야 들락날락 떨지 않는다 */
-    if (S.pick >= 0 && cars[S.pick].out > .02) {
-      const c = cars[S.pick], r = c.el.getBoundingClientRect();
-      const back = c.out * SLIDE.x * kwPx * (c.mag || 1);
-      if (x >= r.left - back && x <= r.right && y >= r.top && y <= r.bottom + back * .4) {
-        pickRect = r;
-        return S.pick;
+    const v = viewOf(train);
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i], el = c.el, w = el.offsetWidth, h = el.offsetHeight;
+      // 빠져나온 양은 scale 앞에서 옮기므로 판 안의 좌표로는 배율로 나눈다
+      const s = c.hov || 1;
+      const sx = c.out * SLIDE.x * kwPx / s, sy = c.out * SLIDE.y * kwPx / s;
+      const home = quadOf(el, v, -sx, sy, w - sx, h + sy);
+      if (inQuad(x, y, home)) {
+        pickRect = boxOf(home);            // 손이 닿은 쪽으로 기울 때 쓴다
+        return i;
       }
     }
-    for (let i = 0; i < cars.length; i++) {
-      const r = cars[i].el.getBoundingClientRect();
-      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-        pickRect = r;                     // 손이 닿은 쪽으로 기울 때 쓴다
-        return i;
+    if (S.pick >= 0 && cars[S.pick].out > .02) {
+      const q = quadOf(cars[S.pick].el, v);
+      if (inQuad(x, y, q)) {
+        pickRect = boxOf(q);
+        return S.pick;
       }
     }
     return -1;
@@ -4007,6 +4064,10 @@
   /* 잡히는 곳은 연 그 자체 + 꼬리 천.
      (3D 변환된 요소는 브라우저 히트테스트에 사각지대가 있어 직접 짚는다) */
   const onBody = (x, y) => {
+    /* 펼친 연은 납작한 한 장이라 제 모양(비스듬한 사다리꼴)으로 짚는다 — 감싸는
+       네모로 짚으면 바로 뒤 첫 포스터의 보이는 자리까지 맨 앞 연이 가져간다.
+       접힌 책은 두께가 있고 돌리면 옆면이 보이므로 감싸는 네모로 짚는다. */
+    if (S.sp >= 0.9) return inQuad(x, y, quadOf(kite, viewOf(stage)));
     const r = kite.getBoundingClientRect();
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   };
