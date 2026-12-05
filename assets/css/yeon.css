@@ -631,7 +631,7 @@ body {
   transition: opacity 150ms ease;
 }
 /* 누르면 인스타그램으로 간다 (works.js 의 instagramUrl).
-   손가락엔 hover 가 없으니 늘 밑줄과 ↗ 표시를 달아 링크인 줄 알게 한다 */
+   손가락엔 hover 가 없으니 늘 밑줄을 달아 링크인 줄 알게 한다 */
 .work-instagram[href] {
   position: relative;
   opacity: .9;
@@ -643,23 +643,9 @@ body {
   text-underline-offset: 3px;
   transition: opacity 150ms ease, text-decoration-color 150ms ease;
 }
-/* 새 창으로 열린다는 ↗ (글꼴 대신 모양으로 그려 어느 기기에서나 같게 보인다) */
-.work-instagram[href]::after {
-  content: '';
-  display: inline-block;
-  width: .72em;
-  height: .72em;
-  margin-left: .28em;
-  vertical-align: .02em;
-  background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9 9 3M4.2 3H9v4.8'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9 9 3M4.2 3H9v4.8'/%3E%3C/svg%3E") center / contain no-repeat;
-  transition: transform 150ms ease;
-}
 /* 손가락으로도 누르기 쉽게 누르는 자리를 위아래로 넓힌다 */
 .work-instagram[href]::before { content: ''; position: absolute; inset: -8px -6px; }
 .work-instagram[href]:hover { opacity: 1; text-decoration-color: currentColor; }
-.work-instagram[href]:hover::after { transform: translate(1px, -1px); }
 .work-instagram[href]:focus-visible { opacity: 1; outline: 1px solid currentColor; outline-offset: 3px; }
 
 /* 글 내용. keep-all 로 어절을 쪼개지 않되, 띄어쓰기 없는 긴 덩어리는
