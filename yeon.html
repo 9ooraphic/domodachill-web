@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#5361cc">
   <title>연 — domodachill</title>
   <meta name="description" content="domodachill 프로젝트 — 연">
-  <link rel="stylesheet" href="assets/css/yeon.css?v=63">
+  <link rel="stylesheet" href="assets/css/yeon.css?v=65">
 
   <!-- Adobe Fonts : proxima-nova-hangeul, adobe-garamond-pro -->
   <script>
@@ -58,8 +58,11 @@
       <button id="galleryToggle" type="button" aria-haspopup="dialog" aria-controls="work">Gallery</button>
     </nav>
 
+    <!-- 책(글) / 포스터 바꾸기 : 오른쪽 아래. 켜짐(aria-checked=true) = Book -->
     <button type="button" class="page-mode" id="pageMode" role="switch"
-            aria-label="글 버전" aria-checked="false" hidden></button>
+            aria-label="글 버전" aria-checked="false" lang="en" hidden><span
+            class="page-mode-book" aria-hidden="true">Book</span><span
+            class="page-mode-poster" aria-hidden="true">Poster</span></button>
     <p class="page-mode-status" id="pageModeStatus" role="status"></p>
 
     <section class="info-panel" id="aboutPanel" aria-labelledby="aboutToggle" inert>
@@ -146,7 +149,9 @@
         </div>
       </div>
       <button type="button" class="page-mode" id="workMode" role="switch"
-              aria-label="작품 글 버전" aria-checked="false"></button>
+              aria-label="작품 글 버전" aria-checked="false" lang="en"><span
+              class="page-mode-book" aria-hidden="true">Book</span><span
+              class="page-mode-poster" aria-hidden="true">Poster</span></button>
       <p class="page-mode-status" id="workModeStatus" role="status"></p>
     </dialog>
   </main>
