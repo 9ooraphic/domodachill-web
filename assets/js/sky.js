@@ -492,9 +492,13 @@
     /* 작품 창(<dialog>)은 showModal 로 맨 위 층(top layer)에 뜬다. 그러면 body 에
        붙은 아래 띠가 창 밑에 깔리고, Safari 는 창의 반투명 바탕색을 대신 읽어
        주소창 둘레를 창 아래끝과 다른 색으로 칠한다. 창이 떠 있는 동안에는 띠를
-       창 안에 넣어 맨 위 층에 같이 올린다 (색 b 에는 창의 막이 이미 얹혀 있다) */
+       창 안에 넣어 맨 위 층에 같이 올린다 (색 b 에는 창의 막이 이미 얹혀 있다).
+       닫힐 때도 창이 내려가는 동안(0.4초)은 맨 위 층에 남는다. 그동안 띠를 body 로
+       내리면 Safari 가 창이 다 닫힐 때까지 어두운 막 색을 붙들고 있다가 늦게 돌아온다.
+       그래서 창이 열려 있는 한 띠는 창 안에 두고, 닫기 시작하면('on' 이 빠지면)
+       막을 뺀 원래 색으로 바로 갈아 끼운다 */
     const work = document.getElementById('work');
-    const host = work && work.open && work.classList.contains('on') ? work : document.body;
+    const host = work && work.open ? work : document.body;
     const key = t + b + (host === document.body ? '' : '|work');
     if (key === edgeKey && (!touchSafari || (edgeBot && edgeBot.parentNode === host))) return;
     edgeKey = key;
@@ -532,7 +536,7 @@
   if (skyEl && window.MutationObserver) {
     new MutationObserver(edgesSoon).observe(skyEl, {
       subtree: true, attributes: true,
-      attributeFilter: ['class', 'hidden', 'inert', 'aria-expanded']
+      attributeFilter: ['class', 'hidden', 'inert', 'aria-expanded', 'open']
     });
   }
   window.addEventListener('resize', edgesSoon);   // 좁은 화면 ↔ 넓은 화면에서 막 색이 다르다
