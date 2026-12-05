@@ -1056,6 +1056,24 @@ body {
   .page-mode::before, .page-mode > span { transition: none; }
 }
 
+/* 하늘 시간바 (assets/js/sky-debug.js, 확인용) 자리.
+   시간바는 아래 가운데에 뜬다. 좁은 화면에서는 폭이 넓어 얼레(왼쪽 아래)와
+   책/포스터 스위치(오른쪽 아래)를 덮으므로 얼레 위로 올린다.
+   얼레의 꼭대기 = 얼레 bottom + 지름의 0.91 (둘레 화살표까지) 에 10px 를 띄운다.
+   닫았을 때 나오는 '시간바' 단추는 스위치 바로 위에 둔다.
+   시간바의 CSS 는 이 파일보다 늦게 붙으므로 body 를 앞에 붙여 이긴다. */
+body .skydbg-open {
+  right: calc(clamp(22px, 3vh, 28px) + 6px);
+  bottom: calc(max(clamp(22px, 3vh, 28px), env(safe-area-inset-bottom)) + 48px);
+}
+@media (max-width: 1080px) {
+  body .skydbg { bottom: calc(max(clamp(22px, 3vh, 28px) - 6px, env(safe-area-inset-bottom)) + 110px); }
+}
+@media (max-width: 760px) {
+  body .skydbg { bottom: calc(max(clamp(22px, 3vh, 28px) - 6px, env(safe-area-inset-bottom)) + 98px); }
+  body .skydbg-open { bottom: calc(max(clamp(22px, 3vh, 28px), env(safe-area-inset-bottom)) + 43px); }
+}
+
 .cover-mesh {
   display: none;
   position: absolute;
