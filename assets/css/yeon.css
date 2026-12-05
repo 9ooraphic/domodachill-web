@@ -131,7 +131,7 @@ body {
   inset: 0 calc(-1 * var(--panel-overscan)) 0 auto;
   translate: 0 calc(-1 * var(--panel-lift));
   z-index: 4;
-  width: calc(min(382px, 100% - 16px) + var(--panel-overscan));
+  width: calc(min(344px, 100% - 16px) + var(--panel-overscan));
   height: fit-content;
   max-height: calc(100% - 32px);
   margin-block: auto;
@@ -163,19 +163,19 @@ body {
   width: calc(100% - var(--panel-overscan));
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 36px clamp(20px, 5vw, 28px) 28px;
+  padding: 32px clamp(18px, 4.5vw, 24px) 24px;
 }
 
 .info-image {
   display: block;
-  width: min(100%, 293px);
+  width: min(100%, 256px);
   height: auto;
-  margin: 0 auto clamp(20px, 4vh, 32px);
+  margin: 0 auto clamp(16px, 3.5vh, 28px);
 }
 
 .info-content p {
   margin: 0;
-  font-size: clamp(16px, 2vw, 18px);
+  font-size: clamp(15px, 1.8vw, 17px);
   line-height: 1.55;
   text-align: justify;
   text-justify: inter-character;
@@ -1196,7 +1196,7 @@ body .skydbg-open {
     --panel-overscan: 0px;
     inset: 0;
     z-index: 5;
-    width: min(348px, calc(100% - 54px));
+    width: min(316px, calc(100% - 64px));
     max-height: calc(100% - 112px);
     margin: auto;
     transform: none;
@@ -1212,10 +1212,10 @@ body .skydbg-open {
   .info-panel.flag-exiting {
     visibility: visible;
   }
-  .info-content { padding: 34px 18px 24px; }
+  .info-content { padding: 30px 16px 20px; }
   .info-image {
-    width: min(100%, 264px);
-    margin-bottom: clamp(16px, 3vh, 24px);
+    width: min(100%, 236px);
+    margin-bottom: clamp(14px, 2.6vh, 20px);
   }
   .info-content p {
     -webkit-text-size-adjust: 100%;
