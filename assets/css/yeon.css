@@ -626,7 +626,14 @@ body {
   font-size: .86em;
   opacity: .75;
   overflow-wrap: anywhere;            /* 띄어쓰기 없는 긴 아이디도 화면 밖으로 안 나가게 */
+  color: inherit;
+  text-decoration: none;
+  transition: opacity 150ms ease;
 }
+/* 누르면 인스타그램으로 간다 (works.js 의 instagramUrl) */
+.work-instagram[href] { cursor: pointer; }
+.work-instagram[href]:hover { opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
+.work-instagram[href]:focus-visible { opacity: 1; outline: 1px solid currentColor; outline-offset: 3px; }
 
 /* 글 내용. keep-all 로 어절을 쪼개지 않되, 띄어쓰기 없는 긴 덩어리는
    넘칠 때만 끊는다(anywhere). works.js 에 적은 \n 은 줄바꿈으로 살린다 */

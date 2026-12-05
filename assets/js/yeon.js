@@ -2700,6 +2700,14 @@
     workTitle.textContent = w.title || '';
     workInstagram.textContent = w.instagram || '';
     workInstagram.hidden = !workInstagram.textContent;
+    // 주소가 있으면 누르면 새 탭에서 인스타그램이 열린다. 없으면 href 를 빼 그냥 글자로 둔다
+    if (w.instagramUrl) {
+      workInstagram.href = w.instagramUrl;
+      workInstagram.setAttribute('aria-label', `${w.title || ''} 인스타그램 ${w.instagram || ''} (새 창)`.trim());
+    } else {
+      workInstagram.removeAttribute('href');
+      workInstagram.removeAttribute('aria-label');
+    }
     workLead.textContent = w.lead || '';
     workLead.hidden = !workLead.textContent;
   };
