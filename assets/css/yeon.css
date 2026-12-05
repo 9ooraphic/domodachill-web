@@ -983,7 +983,7 @@ body {
   grid-template-columns: 1fr 1fr;
   align-items: center;
   box-sizing: border-box;
-  height: 44px;
+  height: 38px;
   padding: var(--pm-pad);
   border: 1.5px solid #fff;
   border-radius: 999px;
@@ -992,7 +992,7 @@ body {
   backdrop-filter: blur(4px);
   color: #fff;
   font-family: "proxima-nova-hangeul", "Apple SD Gothic Neo", sans-serif;
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 400;
   line-height: 1;
   cursor: pointer;
@@ -1014,9 +1014,11 @@ body {
   pointer-events: none;
 }
 .page-mode[aria-checked="true"]::before { transform: translateX(0); }
+/* 그림은 작아도 누르는 자리는 넉넉하게 */
+.page-mode::after { content: ''; position: absolute; inset: -6px; }
 .page-mode > span {
   position: relative;                  /* 알약 위에 글씨 */
-  padding: 0 16px;
+  padding: 0 13px;
   text-align: center;
   white-space: nowrap;
   transition: color 200ms;
@@ -1032,7 +1034,7 @@ body {
 .page-mode-status {
   position: absolute;
   right: calc(clamp(22px, 3vh, 28px) + 6px);
-  bottom: calc(max(clamp(22px, 3vh, 28px), env(safe-area-inset-bottom)) + 52px);
+  bottom: calc(max(clamp(22px, 3vh, 28px), env(safe-area-inset-bottom)) + 46px);
   z-index: 3;
   width: max-content;
   max-width: calc(100% - 32px);
@@ -1044,9 +1046,9 @@ body {
   pointer-events: none;
 }
 @media (max-width: 760px) {
-  .page-mode { font-size: 16px; height: 40px; }
-  .page-mode > span { padding: 0 13px; }
-  .page-mode-status { bottom: calc(max(clamp(22px, 3vh, 28px), env(safe-area-inset-bottom)) + 48px); }
+  .page-mode { font-size: 13px; height: 33px; }
+  .page-mode > span { padding: 0 11px; }
+  .page-mode-status { bottom: calc(max(clamp(22px, 3vh, 28px), env(safe-area-inset-bottom)) + 41px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .page-mode::before, .page-mode > span { transition: none; }
