@@ -743,13 +743,22 @@
                    'yeon/poster4.svg', 'yeon/poster5.svg', 'yeon/poster6.svg',
                    'yeon/poster7.svg', 'backcover.svg'];
 
-  // tail1~7 : 모두 폭 20.7 짜리 띠 두 줄이고 색만 다르다 (6번은 가로 그라데이션)
-  // 'none' = 띠도 설명창도 없는 칸 (뒤표지)
-  const RIBCOL = ['#72bf44', '#939598', '#fded06', '#ed1558', '#f173ac', null, '#fff8a5',
-                  'none'];
-  const RIBGRAD = [['0', '#8bd7f8'], ['.14', '#7fcef3'], ['.39', '#61b9e6'],
-                   ['.71', '#3197d2'], ['1', '#0074be']];
+  /* tail1~7 : 포스터마다 아래에 매달리는 꼬리 그림. 포스터와 같은 폭(210.59)이고
+     왼쪽 절반과 오른쪽 절반에 한 가닥씩 그려져 있다 (구슬, 비눗방울, 털, 별 …).
+     null = 꼬리도 설명창도 없는 칸 (뒤표지) */
+  const TAILS = ['yeon/tail1.svg', 'yeon/tail2.svg', 'yeon/tail3.svg', 'yeon/tail4.svg',
+                 'yeon/tail5.svg', 'yeon/tail6.svg', 'yeon/tail7.svg', null];
+  // bw·x : 그림을 다 굽기 전, 또는 굽지 못했을 때 가닥이 매달리는 자리
   const RIB = { w: 210.59, h: 257.59, bw: 20.7, x: [0, 189.89] };
+  /* 꼬리 그림은 줄(rope)을 따라 휘어 매달린다. 마디 사이를 RSUB 조각으로 더 잘게
+     나눠, 조각마다 그림의 가로 한 칸을 그 자리의 기울기대로 붙인다.
+     꺾이는 이음매가 벌어져 보이지 않게 조각끼리 OV 만큼 겹친다. */
+  const RSUB = 3, OV = 1.2;
+  const TAIL_PX = 4;        // 꼬리 그림을 비트맵으로 구울 때 단위당 픽셀 (화면에서 흐려지지 않을 만큼)
+  /* 띠가 비틀려 가장 납작해질 때 남는 폭. 천 띠일 때는 .26 까지 줄였는데,
+     구슬·별·하트가 그만큼 눌리면 그림이 거의 사라져서 덜 줄인다 */
+  const TAIL_TWIST = .45;
+  const TUCK = 24;          // 맨 윗마디를 천 속으로 물려 두는 깊이 (연이 휘어도 틈이 안 뜬다)
   const PERSP = 1500;                                 // yeon.css 의 perspective 와 같게
   const RN = 9, RSEG = RIB.h / (RN - 1);
   const RIM = 2;            // 띠를 천 끝에서 들여 두는 몫 (폭의 1%)
@@ -1292,7 +1301,7 @@
 
 
   const cars = POSTERS.map((src, i) => {
-    const bare = RIBCOL[i] === 'none';          // 뒤표지 : 띠 없음, 눌러도 설명 없음
+    const bare = !TAILS[i];                     // 뒤표지 : 띠 없음, 눌러도 설명 없음
 
     const el = document.createElement('div');
     el.className = 'car';
@@ -1320,44 +1329,132 @@
                hov: 1, fx: 0, fy: 0, seed: i * 7.31, ...hand };
     }
 
-    let fill = RIBCOL[i];
-    let defs = null;
-    if (!fill) {                                      // 6번 꼬리는 그라데이션
-      defs = document.createElementNS(SVGNS, 'defs');
-      const lg = document.createElementNS(SVGNS, 'linearGradient');
-      lg.setAttribute('id', 'ribGrad');
-      lg.setAttribute('x1', '0');  lg.setAttribute('x2', '1');
-      for (const [o, c] of RIBGRAD) {
-        const st = document.createElementNS(SVGNS, 'stop');
-        st.setAttribute('offset', o);  st.setAttribute('stop-color', c);
-        lg.appendChild(st);
-      }
-      defs.appendChild(lg);
-      fill = 'url(#ribGrad)';
-    }
-
     /* 띠는 한 가닥마다 따로 <svg> 를 쓴다. 연이 펄럭이면 띠가 매달린
        자리도 같이 출렁이는데(아래 ribWarp), 그 양이 왼쪽 가닥과 오른쪽
        가닥이 서로 달라서 — 결이 가로로 흐르니까 — 한 면에 같이 올려
-       두면 한쪽은 반드시 어긋난다. */
+       두면 한쪽은 반드시 어긋난다.
+       가닥 하나는 조각(parts) 여럿으로 이뤄진다. 조각마다 꼬리 그림의
+       가로 한 칸만 보이게 잘라 두고(안쪽 <svg> 의 뷰포트), 바깥 <g> 를
+       줄의 그 자리에 맞춰 기울인다. 0번 조각은 천 속으로 물려 두는 몫이다.
+       그림을 다 굽기 전에는 가려 둔다 (bakeTail · dressRib). */
     const ribs = RIB.x.map((x0, k) => {
       const svg = document.createElementNS(SVGNS, 'svg');
       svg.setAttribute('class', 'rib');
       svg.setAttribute('viewBox', `0 0 ${RIB.w} ${RIB.h}`);
-      if (!k && defs) svg.appendChild(defs);
-      const path = document.createElementNS(SVGNS, 'path');
-      path.setAttribute('fill', fill);
-      svg.appendChild(path);
+      svg.style.visibility = 'hidden';
+      const parts = [];
+      for (let m = 0; m <= RSUB * (RN - 1); m++) {
+        const g = document.createElementNS(SVGNS, 'g');
+        const view = document.createElementNS(SVGNS, 'svg');
+        const image = document.createElementNS(SVGNS, 'image');
+        image.setAttribute('preserveAspectRatio', 'none');
+        view.appendChild(image);
+        g.appendChild(view);
+        svg.appendChild(g);
+        parts.push({ g, view, image });
+      }
       el.appendChild(svg);
-      const cx = x0 + RIB.bw / 2, rope = [];
-      for (let n = 0; n < RN; n++)
+      const cx = x0 + RIB.bw / 2, rope = [], node = [];
+      for (let n = 0; n < RN; n++) {
         rope.push({ x: cx, y: n * RSEG, ox: cx, oy: n * RSEG });
-      return { svg, path, rope, cx };
+        node.push({ x: 0, y: 0, nx: 1, ny: 0, w: 1 });
+      }
+      return { svg, parts, rope, node, cx };
     });
     train.appendChild(el);
     return { el, img, ribs, bare: false, x: 0, y: 0, z: 0, rotZ: 0, hov: 1,
              fx: 0, fy: 0, seed: i * 7.31, ...hand };
   });
+
+  /* 꼬리 그림 굽기 ---------------------------------------------------
+     svg 를 띠 조각마다 그대로 그리면 (tail3 은 다각형이 4천 개다) 매 프레임
+     수십 번 다시 그려야 해서 무겁다. 한 번 비트맵으로 구워 두고, 왼쪽·오른쪽
+     가닥이 실제로 그려진 폭을 재서 그 한가운데를 줄이 매달릴 자리(cx)로 쓴다.
+     가닥마다 { href, ix0, ix1 : 비트맵이 놓이는 가로 범위,
+                x0, x1 : 보이게 둘 가로 범위,  cx : 매달리는 자리 } (꼬리 좌표) */
+  const bakeTail = async src => {
+    const pw = Math.round(RIB.w * TAIL_PX), ph = Math.round(RIB.h * TAIL_PX);
+    const doc = new DOMParser().parseFromString(await (await fetch(src)).text(), 'image/svg+xml');
+    // 크기가 박혀 있지 않은 svg 는 캔버스에 못 그리거나 작게 그려 흐려지는 브라우저가 있다
+    doc.documentElement.setAttribute('width', pw);
+    doc.documentElement.setAttribute('height', ph);
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(doc)],
+                                             { type: 'image/svg+xml' }));
+    try {
+      const im = new Image();
+      im.src = url;
+      await im.decode();
+      const cv = document.createElement('canvas');
+      cv.width = pw;  cv.height = ph;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(im, 0, 0, pw, ph);
+      const px = ctx.getImageData(0, 0, pw, ph).data;
+      const inked = new Uint8Array(pw);
+      for (let o = 3, x = 0; o < px.length; o += 4, x = x + 1 === pw ? 0 : x + 1)
+        if (px[o] > 8) inked[x] = 1;
+      const pad = 2 * TAIL_PX;
+      return Promise.all([[0, pw >> 1], [pw >> 1, pw]].map(async ([from, to]) => {
+        let a = -1, b = -1;
+        for (let x = from; x < to; x++) if (inked[x]) { if (a < 0) a = x;  b = x + 1; }
+        if (a < 0) return null;                          // 이쪽에는 가닥이 없다
+        const cx = (a + b) / 2 / TAIL_PX;
+        a = Math.max(0, a - pad);  b = Math.min(pw, b + pad);
+        const side = document.createElement('canvas');
+        side.width = b - a;  side.height = ph;
+        side.getContext('2d').drawImage(cv, a, 0, b - a, ph, 0, 0, b - a, ph);
+        const blob = await new Promise(done => side.toBlob(done));
+        const x0 = a / TAIL_PX, x1 = b / TAIL_PX;
+        return { href: URL.createObjectURL(blob), ix0: x0, ix1: x1, x0, x1, cx };
+      }));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+  // 굽지 못하면 (그림을 캔버스에서 읽지 못하는 브라우저) svg 를 그대로 반씩 잘라 쓴다
+  const rawTail = src => RIB.x.map((x0, k) => ({
+    href: src, ix0: 0, ix1: RIB.w, x0: k * RIB.w / 2, x1: (k + 1) * RIB.w / 2,
+    cx: x0 + RIB.bw / 2
+  }));
+
+  // 구운 그림을 가닥에 입힌다. 조각마다 그림의 가로 한 칸만 보이게 잘라 둔다
+  const dressRib = (r, side) => {
+    if (!side) return;                                   // 가닥이 없는 쪽은 계속 가려 둔다
+    r.cx = side.cx;
+    r.rope.forEach((p, n) => { p.x = p.ox = side.cx;  p.y = p.oy = n * RSEG; });
+    const len = RSEG / RSUB;
+    r.parts.forEach(({ view, image }, m) => {
+      // 0번 조각은 맨 윗줄 한 가닥(.6)만 천 속으로 늘여 물린다
+      const top = m ? (m - 1) * len : 0;
+      const bottom = m ? Math.min(RIB.h, m * len + OV) : .6;
+      const box = [side.x0, top, side.x1 - side.x0, bottom - top];
+      ['x', 'y', 'width', 'height'].forEach((key, j) => view.setAttribute(key, box[j]));
+      view.setAttribute('viewBox', box.join(' '));
+      image.setAttribute('href', side.href);
+      image.setAttribute('x', side.ix0);
+      image.setAttribute('y', 0);
+      image.setAttribute('width', side.ix1 - side.ix0);
+      image.setAttribute('height', RIB.h);
+    });
+    r.svg.style.visibility = '';
+  };
+
+  /* 꼬리는 접혀 있을 때부터 표지 밑으로 보이므로 포스터를 기다리지 않고
+     한 장씩 차례로 굽는다 */
+  const dressTails = async () => {
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      if (c.bare) continue;
+      let sides;
+      try {
+        sides = await bakeTail(TAILS[i]);
+      } catch (err) {
+        sides = rawTail(TAILS[i]);
+      }
+      c.ribs.forEach((r, k) => dressRib(r, sides[k]));
+    }
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(dressTails, { timeout: 1500 });
+  else setTimeout(dressTails, 800);
 
   /* 접혀 있을 때 뒤 연들이 표지 뒤에서 살짝씩 비어져 나와 흔들린다.
      움직임을 줄이도록 설정한 기기에서는 바람도 없으니 예전처럼 감춰 둔다. */
@@ -2089,30 +2186,61 @@
        곧게 위로만 세운다. 어차피 천에 가려 보이지 않는 자리다. */
     const rad = tilt * Math.PI / 180, cs = Math.cos(rad), sn = Math.sin(rad);
     const ax = r.cx + offset;
-    const spin = (x, y) => {
-      const d = x - ax, h = y > 0 ? y : 0;
-      return [(ax + d * cs - h * sn).toFixed(1), (d * sn + h * cs + (y - h)).toFixed(1)];
-    };
-    const halfWidth = RIB.bw / 2;
-    let left = '';
-    const right = [];
+    /* 마디마다 : 줄이 지나는 자리(x·y), 그림의 가로축(nx·ny), 비틀려 줄어든 폭(w).
+       가로축은 줄에 수직이되, 맨 윗마디는 천의 솔기를 따라 평평하게 두었다가
+       세 마디에 걸쳐 풀어 준다 (그 아래부터 비틀린다). 그리고 천이 기운
+       만큼 매달린 점(ax, 0)을 축으로 같이 돌린다. */
+    const node = r.node;
     for (let n = 0; n < RN; n++) {
       const a = r.rope[Math.max(0, n - 1)], b = r.rope[Math.min(RN - 1, n + 1)];
-      let tx = b.x - a.x, ty = b.y - a.y;
+      const tx = b.x - a.x, ty = b.y - a.y;
       const tl = Math.hypot(tx, ty) || 1;
-      // Keep the entire top edge flat at the seam, then let the fabric twist.
       const freedom = clamp(n / 3, 0, 1);
       const nx = 1 + (ty / tl - 1) * freedom, ny = -tx / tl * freedom;
-      // 비틀리면 화면에서 납작해진다 → 천이 뒤집히는 느낌
-      const twist = 0.26 + 0.74 * Math.abs(Math.cos(r.ph * .42 - n * 0.52 + i * 1.3 + k * 2.1));
-      const w = halfWidth * (1 + (twist - 1) * freedom);
-      const p = r.rope[n];
-      // 맨 윗마디는 연 밑동 안쪽까지 물려 둔다 (연이 휘고 기울어도 틈이 안 뜬다)
-      const x = p.x + offset, y = p.y - 24 * (1 - freedom);
-      left += (n ? 'L' : 'M') + spin(x + nx * w, y + ny * w).join(',');
-      right.push(spin(x - nx * w, y - ny * w).join(','));
+      // 비틀리면 화면에서 납작해진다 → 띠가 뒤집히는 느낌
+      const twist = TAIL_TWIST + (1 - TAIL_TWIST)
+                  * Math.abs(Math.cos(r.ph * .42 - n * 0.52 + i * 1.3 + k * 2.1));
+      const p = r.rope[n], d = p.x + offset - ax, h = Math.max(p.y, 0);
+      const o = node[n];
+      o.x = ax + d * cs - h * sn;
+      o.y = d * sn + h * cs + (p.y - h);
+      o.nx = nx * cs - ny * sn;
+      o.ny = nx * sn + ny * cs;
+      o.w = 1 + (twist - 1) * freedom;
     }
-    r.path.setAttribute('d', left + 'L' + right.reverse().join('L') + 'Z');
+    /* 마디 사이는 Catmull-Rom 으로 이어 매끈하게 휜다. s 는 마디 번호 (소수) */
+    let qx = 0, qy = 0, qnx = 0, qny = 0, qw = 0;
+    const along = s => {
+      const n = Math.min(RN - 2, Math.floor(s)), t = s - n, t2 = t * t, t3 = t2 * t;
+      const p0 = node[Math.max(0, n - 1)], p1 = node[n], p2 = node[n + 1],
+            p3 = node[Math.min(RN - 1, n + 2)];
+      const cr = (a, b, c, d) =>
+        .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+      qx = cr(p0.x, p1.x, p2.x, p3.x);
+      qy = cr(p0.y, p1.y, p2.y, p3.y);
+      qnx = p1.nx + (p2.nx - p1.nx) * t;
+      qny = p1.ny + (p2.ny - p1.ny) * t;
+      qw = p1.w + (p2.w - p1.w) * t;
+    };
+    /* 조각 하나 = 그림의 가로 한 칸 [top, top + len] 을 줄의 두 점 사이에 붙인다.
+       그림 좌표 (gx, gy) → 화면 :  시작점 + (gy - top) × 진행 방향 + (gx - cx) × 가로축 */
+    const fx = v => v.toFixed(4), fp = v => v.toFixed(2);
+    const put = (part, a, b, c, d, e, f) =>
+      part.g.setAttribute('transform', `matrix(${fx(a)} ${fx(b)} ${fx(c)} ${fx(d)} ${fp(e)} ${fp(f)})`);
+    along(0);
+    // 0번 조각 : 맨 윗줄을 천 속으로 곧게 늘여 물린다 (연이 휘고 기울어도 틈이 안 뜬다)
+    {
+      const a = qnx * qw, b = qny * qw, dy = TUCK / .6;
+      put(r.parts[0], a, b, 0, dy, qx - r.cx * a, qy - r.cx * b - TUCK);
+    }
+    const len = RSEG / RSUB;
+    for (let m = 1; m < r.parts.length; m++) {
+      const sx = qx, sy = qy, snx = qnx, sny = qny, sw = qw;
+      along(m / RSUB);
+      const a = (snx + qnx) / 2 * (sw + qw) / 2, b = (sny + qny) / 2 * (sw + qw) / 2;
+      const c = (qx - sx) / len, d = (qy - sy) / len, top = (m - 1) * len;
+      put(r.parts[m], a, b, c, d, sx - r.cx * a - top * c, sy - r.cx * b - top * d);
+    }
   };
 
   /* 다 펼쳤을 때 줄 전체가 화면 한가운데 오게 맞춘다.

@@ -1,13 +1,60 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 210.59 257.59">
-  <!-- Generator: Adobe Illustrator 31.0.0, SVG Export Plug-In . SVG Version: 2.1.5 Build 84)  -->
+<svg id="Layer_2" data-name="Layer 2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210.59 257.59">
   <defs>
     <style>
-      .st0 {
+      .cls-1 {
+        fill: #00c3ff;
+      }
+
+      .cls-2 {
+        fill: #ff0;
+      }
+
+      .cls-3 {
+        fill: #ff9600;
+      }
+
+      .cls-4 {
         fill: #72bf44;
+      }
+
+      .cls-5 {
+        fill: #963cc8;
+      }
+
+      .cls-6 {
+        fill: #e10000;
       }
     </style>
   </defs>
-  <rect class="st0" width="20.7" height="257.59"/>
-  <rect class="st0" x="189.89" width="20.7" height="257.59"/>
+  <circle class="cls-2" cx="10.6" cy="10.38" r="6.5"/>
+  <circle class="cls-1" cx="10.6" cy="30.38" r="6.5"/>
+  <circle class="cls-6" cx="10.6" cy="98.38" r="6.5"/>
+  <circle class="cls-4" cx="10.6" cy="78.38" r="6.5"/>
+  <circle class="cls-4" cx="10.6" cy="166.38" r="6.5"/>
+  <circle class="cls-3" cx="10.6" cy="118.38" r="6.5"/>
+  <circle class="cls-3" cx="10.6" cy="186.38" r="6.5"/>
+  <circle class="cls-5" cx="10.6" cy="206.38" r="6.5"/>
+  <circle class="cls-3" cx="10.6" cy="47.38" r="3.5"/>
+  <circle class="cls-5" cx="10.6" cy="61.38" r="3.5"/>
+  <circle class="cls-2" cx="10.6" cy="135.38" r="3.5"/>
+  <circle class="cls-1" cx="10.6" cy="149.38" r="3.5"/>
+  <circle class="cls-2" cx="10.6" cy="223.38" r="3.5"/>
+  <circle class="cls-1" cx="10.6" cy="237.38" r="3.5"/>
+  <circle class="cls-3" cx="10.6" cy="251.38" r="3.5"/>
+  <circle class="cls-6" cx="200.47" cy="180.38" r="6.5"/>
+  <circle class="cls-1" cx="200.47" cy="160.38" r="6.5"/>
+  <circle class="cls-3" cx="200.47" cy="140.38" r="6.5"/>
+  <circle class="cls-6" cx="200.47" cy="10.38" r="6.5"/>
+  <circle class="cls-4" cx="200.47" cy="58.38" r="6.5"/>
+  <circle class="cls-1" cx="200.47" cy="78.38" r="6.5"/>
+  <circle class="cls-3" cx="200.47" cy="27.38" r="3.5"/>
+  <circle class="cls-5" cx="200.47" cy="41.38" r="3.5"/>
+  <circle class="cls-5" cx="200.47" cy="123.38" r="3.5"/>
+  <circle class="cls-3" cx="200.47" cy="95.38" r="3.5"/>
+  <circle class="cls-2" cx="200.47" cy="109.38" r="3.5"/>
+  <circle class="cls-3" cx="200.47" cy="197.38" r="3.5"/>
+  <circle class="cls-1" cx="200.47" cy="211.38" r="3.5"/>
+  <circle class="cls-2" cx="200.47" cy="228.38" r="6.5"/>
+  <circle class="cls-5" cx="200.47" cy="248.38" r="6.5"/>
 </svg>
