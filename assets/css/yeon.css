@@ -173,6 +173,14 @@ body {
   margin: 0 auto clamp(16px, 3.5vh, 28px);
 }
 
+/* When Books Fly 그림은 가로로 긴 포스터라 글 폭보다 양옆으로 조금 더 나가게 둔다.
+   그림 파일에 바탕 여백이 거의 없으니 글과의 간격도 좁힌다. */
+.info-image.info-image-wide {
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  margin-bottom: clamp(12px, 2.4vh, 20px);
+}
+
 .info-content p {
   margin: 0;
   font-size: clamp(15px, 1.8vw, 17px);
@@ -1236,6 +1244,11 @@ body .skydbg-open {
   .info-image {
     width: min(100%, 236px);
     margin-bottom: clamp(14px, 2.6vh, 20px);
+  }
+  .info-image.info-image-wide {
+    width: calc(100% + 8px);
+    margin-inline: -4px;
+    margin-bottom: clamp(10px, 2vh, 16px);
   }
   .info-content p {
     -webkit-text-size-adjust: 100%;
