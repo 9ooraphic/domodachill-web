@@ -185,9 +185,10 @@ body {
   margin: 0;
   font-size: clamp(15px, 1.8vw, 17px);
   line-height: 1.55;
-  text-align: justify;
-  text-justify: inter-character;
-  text-align-last: start;
+  /* 양쪽 맞춤은 글자 사이를 벌려 놓으므로 왼쪽 정렬로 두고, 낱말 단위로 줄을 바꾼다. */
+  text-align: start;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   text-shadow: 0 1px 6px rgba(24, 26, 52, .45);
 }
 
@@ -1253,11 +1254,6 @@ body .skydbg-open {
   .info-content p {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
-    word-break: keep-all;
-    overflow-wrap: anywhere;
-    /* 좁은 폭에서 양쪽 맞춤은 글자 사이를 벌려 놓으므로 왼쪽 정렬로 둔다. */
-    text-align: start;
-    text-justify: auto;
   }
   /* 끌려 늘어난 몸통이 잘리지 않을 만큼 여유를 둔다 */
   .cloth-surface { --cloth-padding: 140px; }
