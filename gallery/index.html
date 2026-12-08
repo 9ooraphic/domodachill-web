@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>domodachill — archive</title>
+<style>
+:root{--ink:#424243;--fg:#424243;--mute:rgba(66,66,67,.6);--sky-1:#5361cc;--sky-2:#8fa0e8;--sky-3:#cfd8f5}
+*{box-sizing:border-box;margin:0}
+html{background:var(--sky-1)}
+body{background:transparent;color:var(--fg);font:14px/1.5 -apple-system,"Helvetica Neue","Apple SD Gothic Neo",sans-serif;overflow-x:hidden}
+header{flex-wrap:wrap;position:sticky;top:0;z-index:50;display:flex;justify-content:space-between;align-items:baseline;padding:14px clamp(10px,2vw,24px);background:transparent}
+h1{font-size:15px;font-weight:600;letter-spacing:.02em;display:flex;align-items:center;gap:10px}
+h1 .back{color:var(--fg);text-decoration:none}
+h1 .wm{height:22px;width:auto;display:block;filter:var(--logo-filter,brightness(0) invert(1));transition:filter .4s}
+h1 .gl{color:var(--mute);font-weight:400}
+#zoomw{flex:1;max-width:380px;margin:0 28px;align-self:center;display:flex}
+#zoom{width:100%;-webkit-appearance:none;appearance:none;height:14px;background:transparent;cursor:pointer;margin:0}
+#zoom::-webkit-slider-runnable-track{height:1px;background:var(--fg);opacity:.7}
+#zoom::-moz-range-track{height:1px;background:var(--fg)}
+#zoom::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:12px;background:var(--fg);border:0;border-radius:0;margin-top:-6px}
+#zoom::-moz-range-thumb{width:8px;height:12px;background:var(--fg);border:0;border-radius:0}
+@media(max-width:640px){#zoomw{order:3;flex:0 0 76%;max-width:none;margin:10px auto 0}}
+.tiny .info{display:none}
+.tiny .mk{width:14px;height:14px;font-size:9px;top:2px;left:2px}
+#dates{flex-basis:100%;display:flex;gap:4px;overflow-x:auto;padding-top:8px;scrollbar-width:none}
+#dates[hidden]{display:none}
+#dates::-webkit-scrollbar{display:none}
+#dates button{flex:none;background:none;border:0;font:inherit;font-size:12px;color:var(--mute);cursor:pointer;padding:2px 8px 2px 0;margin-right:6px}
+#dates button.on{color:var(--fg);text-decoration:underline;text-underline-offset:4px}
+nav button{background:none;border:0;font:inherit;color:var(--mute);cursor:pointer;padding:2px 8px}
+nav button.on{color:var(--fg);text-decoration:underline;text-underline-offset:4px}
+#g{position:relative;z-index:1;margin:0 clamp(10px,2vw,24px) 60px}
+.it{position:absolute;left:0;top:0;overflow:hidden;background:#e4e1db;cursor:zoom-in;will-change:transform,width,height;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+.it.open{cursor:zoom-out;z-index:5}
+.it img,.it video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.it img.full{opacity:0;transition:opacity .35s}
+.it video{pointer-events:auto;opacity:1;object-fit:contain;background:transparent;z-index:1}
+.it .bd{position:absolute;inset:-8%;background-size:cover;background-position:center;filter:blur(28px) brightness(.55) saturate(1.2);pointer-events:none}
+.it video.auto{pointer-events:none;object-fit:cover}
+.it img.full.ld{opacity:1}
+html.intro{overflow:hidden}
+/* ---- loading intro (from assets/css/style.css) ---- */
+#loader{position:fixed;inset:0;z-index:100;background:transparent;display:flex;align-items:center;justify-content:center;transition:opacity .7s;--pop-dur:520ms}
+#loader.done{opacity:0;pointer-events:none}
+#stage{width:100%;display:flex;justify-content:center;pointer-events:none}
+#loader .logo{display:block;width:min(26vw,270px);height:auto;overflow:visible;transform:translateY(-11.482%)}
+@media(max-width:760px){#loader .logo{width:40vw}}
+#loader .word path{fill:var(--fg)}
+#loader .ball .ink{fill:var(--fg)}
+#loader .ball .paper{fill:none}
+#loader .shadow{fill:#000}
+#loader .ltr{opacity:0;transform-box:fill-box;transform-origin:50% 100%}
+#loader .ltr.in{animation:letter-pop var(--pop-dur) cubic-bezier(.2,.72,.24,1) forwards}
+@keyframes letter-pop{0%{opacity:0;transform:translateY(15px) scale(1.16,.58)}38%{opacity:1;transform:translateY(-4.5px) scale(.92,1.12)}62%{opacity:1;transform:translateY(1.6px) scale(1.05,.95)}82%{transform:translateY(-.6px) scale(.985,1.015)}100%{opacity:1;transform:translateY(0) scale(1,1)}}
+#loader .word{transform-box:view-box;transform-origin:50% 100%}
+#loader .word.kick{animation:word-kick 520ms cubic-bezier(.2,.7,.3,1) both}
+@keyframes word-kick{0%{transform:scale(1,1)}22%{transform:scale(1.022,.962)}52%{transform:scale(.992,1.016)}78%{transform:scale(1.004,.995)}100%{transform:scale(1,1)}}
+#loader .ball{opacity:0}
+.is-ready #loader .ball,.no-motion #loader .ball{opacity:1}
+.no-motion #loader .ltr{opacity:1;animation:none;transform:none}
+.no-motion #loader .word.kick{animation:none}
+/* ---- sky background (from assets/css/yeon.css, painted by sky.js / weather.js) ---- */
+.sky-bg {
+  /* 보이는 화면에 딱 맞춰 고정 — 위끝은 --sky-1, 아래끝은 --sky-3 이 되어야
+     브라우저 막대 색(theme-color, 바탕색, .safari-edge)과 이음매 없이 맞는다 */
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  user-select: none;
+  background: linear-gradient(to bottom,
+              var(--sky-1) 0%, var(--sky-2) 52%, var(--sky-3) 100%);
+}
+
+/* iOS Safari 주소창 둘레 색을 정해 주는 얇은 띠 (sky.js 가 iOS 에서만 붙이고 칠한다).
+   화면 밖으로 8px 빠져 4px 만 걸치고, 그 자리 하늘과 같은 색이라 안 보인다.
+   Safari 는 화면 끝 3~4px 안, 가로 80% 이상인 fixed 요소의 background-color 를 읽는다.
+   위끝에는 두지 않는다 — 연·포스터 머리를 4px 덮어 틈처럼 보였다 */
+.safari-edge {
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 12px;
+  z-index: 50;
+}
+.safari-edge--bottom { bottom: -8px; }
+
+/* 해가 뜨고 지는 쪽 아래가 따뜻하게 물드는 빛.
+   박명 바깥에서는 --glow-a 가 0 이라 아예 보이지 않는다.
+   통째로 끄려면 sky.js 맨 위 CFG.glow 를 false 로 두면 된다 */
+.sky-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(118% 64% at var(--glow-x) 103%,
+              var(--glow-c) 0%, transparent 64%);
+  opacity: var(--glow-a);
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+/* 하늘 아래끝을 한 가지 색(--sky-edge-b, sky.js 가 넣는다)으로 모은다.
+   노을빛이 한쪽만 진해도 아래끝은 가로로 고르게 되어, iOS Safari 가
+   주소창 둘레에 칠하는 단색(.safari-edge--bottom)과 이음매 없이 이어진다.
+   노을빛(::after) 위에 앉아야 하므로 z-index: 1 */
+.sky-bg-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 18%;
+  z-index: 1;
+  background: linear-gradient(to bottom, transparent, var(--sky-edge-b, var(--sky-3)));
+}
+
+/* 비와 눈이 연 뒤와 앞을 지나가도록 합성한다. */
+.sky-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+}
+
+.sky-fx--far { z-index: 0; }
+.sky-fx--far{z-index:0}
+
+#sky{position:fixed;inset:0;z-index:0;pointer-events:none}
+.info{position:absolute;left:0;right:0;bottom:0;padding:22px 10px 8px;color:#fff;font-size:11px;line-height:1.45;letter-spacing:.03em;background:linear-gradient(transparent,#000a);transform:translateY(105%);transition:transform .35s cubic-bezier(.2,.8,.2,1);pointer-events:none;z-index:2}
+.it:hover .info,.it.open .info{transform:none}
+.info b{font-weight:600;display:block;font-size:12px}
+.x{position:absolute;top:8px;right:8px;width:28px;height:28px;border-radius:0;background:none;color:#fff;text-shadow:0 1px 5px rgba(0,0,0,.55);display:none;place-items:center;font-size:18px;z-index:3}
+.it.open .x{display:grid}
+body:not(.ready) header,body:not(.ready) /* ---- edit mode (?edit=1): mark photos to delete ---- */
+.mk{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:0;background:none;color:#fff;text-shadow:0 1px 5px rgba(0,0,0,.55);display:grid;place-items:center;font-size:17px;z-index:4;cursor:pointer;opacity:.0;transition:opacity .2s,background .2s}
+.it:hover .mk,.it.open .mk,.it.marked .mk{opacity:1}
+@media(hover:none){.mk{opacity:1;width:30px;height:30px}}
+.it.marked .mk{color:#ff5359;text-shadow:0 1px 4px #000a}
+.mkov{position:absolute;inset:0;background:rgba(229,72,77,.38);box-shadow:inset 0 0 0 3px #e5484d;display:none;pointer-events:none;z-index:3}
+.it.marked .mkov{display:block}
+#bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;display:flex;gap:6px;align-items:center;background:rgba(10,12,30,.88);color:#fff;border-radius:10px;padding:8px 10px;font-size:13px;box-shadow:0 6px 24px #0006}
+#bar button{background:#ffffff1f;border:0;color:#fff;font:inherit;border-radius:7px;padding:5px 10px;cursor:pointer}
+#bar b{font-weight:600;padding:0 4px}
+#bar[hidden]{display:none}
+footer{opacity:0}
+header,footer{transition:opacity .6s}
+footer{text-align:center;color:var(--mute);padding:0 0 40px;font-size:12px}
+@media(hover:none){.it:not(.open) .info{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="../yeon.html" aria-label="domodachill"><img class="wm" src="logo.svg" alt="domodachill"></a></h1>
+  <label id="zoomw" title="thumbnail size"><input type="range" id="zoom" min="0" max="100" value="0" aria-label="thumbnail size"></label>
+  <nav><button class="on" data-f="all">All</button><button data-f="img">Photo</button><button data-f="vid">Video</button></nav>
+  <div id="dates" hidden></div>
+</header>
+<div id="sky" aria-hidden="true"><div class="sky-bg" id="skyBg"><div class="sky-bg-fade"></div></div></div>
+<div id="loader"><div id="stage"><svg id="logo" class="logo" overflow="visible" viewBox="0 0 403 83" role="img" aria-label="domodachill"
+           xmlns="http://www.w3.org/2000/svg">
+        
+        <ellipse id="shadow" class="shadow" cx="0" cy="0" rx="0" ry="0" opacity="0"/>
+
+        
+        <g id="word" class="word">
+          <path class="ltr" data-i="0" data-ch="d" d="M35.12,73q0,3.55,1.24,3.55.89,0,1.55-.84t1.11-.84c.12,0,.27.13.45.4.18.26.26.63.26,1.11q0,1.51-.62,1.9-.62.4-1.6.76-3.27,1.15-5.16,2.31-1.88,1.15-2.58,1.15-.44,0-.75-.57-.31-.58-.48-1.34-.18-.75-.35-1.33c-.12-.38-.27-.58-.44-.58-.12,0-.42.21-.89.63q-.71.62-1.91,1.37-1.2.76-2.88,1.38-1.69.62-3.91.62-3.37,0-6.3-1.47-2.93-1.46-5.19-4.12-2.27-2.67-3.56-6.44-1.28-3.77-1.28-8.48,0-4.79,1.46-8.83,1.47-4.04,3.91-6.93,2.44-2.88,5.72-4.48,3.29-1.6,7.02-1.6,1.77,0,3.37.31,1.6.32,2.58.67l1.15.44h.18q.53,0,.53-1.33v-11.72c0-.76-.21-1.33-.62-1.68q-.62-.54-1.33-.85-.72-.31-1.33-.57-.63-.27-.63-.8,0-.98,1.2-1.29,1.2-.31,2.88-.93,3.08-1.15,4.52-2.18,1.45-1.02,1.89-1.02.7,0,.88.45c.11.29.17.71.17,1.24q0,1.24-.13,2.75-.13,1.51-.13,3.29V73ZM27.62,50.61q-.14-2.45-.8-4.19-.67-1.73-2-2.67-1.33-.93-3.73-.93-2.31,0-4.3,1.33-2,1.34-3.56,3.79-1.55,2.44-2.44,6-.89,3.56-.88,7.92,0,7.93,3.37,12.33,3.37,4.41,9.23,4.41,1.87,0,2.93-.49,1.07-.49,1.6-1.47.53-.98.62-2.32.09-1.33.09-3.11v-15.04Q27.75,53.05,27.62,50.61Z"/>
+          <path class="ltr" data-i="1" data-ch="o" d="M40.27,52.76q1.33-3.9,3.81-6.66t5.95-4.26,7.73-1.51q4.08,0,7.45,1.56,3.37,1.55,5.73,4.35,2.35,2.79,3.64,6.7,1.28,3.91,1.28,8.7,0,4.71-1.33,8.61-1.33,3.91-3.77,6.66-2.44,2.75-5.99,4.26-3.55,1.51-7.99,1.51-4,0-7.28-1.55-3.29-1.56-5.64-4.35-2.35-2.8-3.64-6.71-1.29-3.9-1.29-8.61Q38.93,56.67,40.27,52.76ZM49.59,47.35q-2.75,4.52-2.75,12.87,0,9.41,2.97,14.69,2.97,5.28,7.77,5.28,4.88,0,7.68-4.57,2.79-4.57,2.79-12.83,0-9.41-2.97-14.69-2.98-5.28-7.68-5.28Q52.34,42.82,49.59,47.35Z"/>
+          <path class="ltr" data-i="2" data-ch="m" d="M86.59,45.66c0,.77.09,1.15.27,1.15.12,0,.32-.17.62-.53l.89-1.15q1.68-2.31,3.94-3.55t4.74-1.25q3.63,0,5.94,1.96,2.3,1.95,4.07,5.06h.45q4.34-7.01,10.9-7.02,4.52,0,7.35,3.56,2.84,3.55,2.84,9.49v20.95q0,1.6.26,2.4.27.8,1.07,1.24.71.36,1.38.45.66.09,1.15.22.49.13.8.4c.21.18.31.47.31.89q0,1.42-1.6,1.42-1.33,0-3.1-.31-1.76-.31-3.96-.31-2.28,0-3.87.31-1.59.31-2.56.31-1.42,0-1.42-1.51c0-.41.07-.7.22-.84s.34-.26.58-.32c.23-.05.51-.11.84-.17.32-.06.66-.18,1.02-.36q.98-.44,1.24-1.29.27-.84.27-2.53v-14.82q0-6.84-1.3-10.39-1.29-3.55-5.31-3.55-3.04,0-4.92,2.31-1.88,2.31-1.88,7.1v19.35q0,1.6.23,2.4.22.8,1.02,1.24.71.36,1.37.45.67.09,1.16.22.48.13.8.4c.2.18.31.47.31.89q0,1.42-1.6,1.42-1.33,0-3.14-.31-1.81-.31-3.92-.31-2.28,0-3.87.31-1.59.31-2.57.31-1.42,0-1.42-1.51c0-.41.08-.71.23-.89.14-.18.35-.29.62-.35.26-.06.54-.11.84-.14q.44-.04.98-.31.97-.53,1.29-1.29.31-.75.31-2.53v-14.82q0-6.92-1.39-10.43-1.39-3.51-5.32-3.51-3.12,0-5,2.31-1.88,2.31-1.88,7.1v19.35q0,1.6.27,2.4.27.8,1.06,1.24.71.36,1.38.45.67.09,1.16.22.48.13.79.4c.21.18.31.47.31.89q0,1.42-1.59,1.42-1.33,0-3.1-.31-1.77-.31-3.96-.31-2.28,0-3.87.31-1.59.31-2.57.31-1.42,0-1.42-1.51,0-.62.22-.84.22-.23.58-.32c.24-.05.52-.11.84-.17q.49-.09,1.03-.36.97-.44,1.24-1.29.27-.84.26-2.53v-20.95q0-2.3-.62-3.15-.62-.84-1.33-1.02-.71-.18-1.33-.27c-.41-.05-.62-.35-.62-.88q0-1.16,1.29-1.69,1.28-.53,3.06-1.51,1.5-.89,2.52-1.77,1.02-.89,1.69-1.56.66-.66,1.1-1.06.45-.4.71-.4.27,0,.45.53.17.53.17,1.33V45.66Z"/>
+          <path class="ltr" data-i="3" data-ch="o" d="M133.57,52.76q1.33-3.9,3.82-6.66t5.94-4.26,7.73-1.51q4.08,0,7.45,1.56,3.38,1.55,5.73,4.35,2.35,2.79,3.64,6.7,1.29,3.91,1.29,8.7,0,4.71-1.33,8.61-1.34,3.91-3.78,6.66-2.44,2.75-5.99,4.26-3.55,1.51-7.99,1.51-4,0-7.28-1.55-3.29-1.56-5.64-4.35-2.35-2.8-3.64-6.71-1.28-3.9-1.28-8.61Q132.24,56.67,133.57,52.76ZM142.89,47.35q-2.75,4.52-2.75,12.87,0,9.41,2.97,14.69,2.97,5.28,7.77,5.28,4.88,0,7.68-4.57,2.79-4.57,2.79-12.83,0-9.41-2.97-14.69-2.97-5.28-7.68-5.28Q145.64,42.82,142.89,47.35Z"/>
+          <path class="ltr" data-i="4" data-ch="d" d="M204.05,73q0,3.55,1.25,3.55.88,0,1.55-.84t1.11-.84c.12,0,.27.13.44.4.18.26.27.63.27,1.11q0,1.51-.62,1.9-.62.4-1.6.76-3.27,1.15-5.16,2.31-1.89,1.15-2.59,1.15-.43,0-.74-.57-.31-.58-.48-1.34-.18-.75-.35-1.33c-.12-.38-.27-.58-.44-.58-.12,0-.42.21-.89.63q-.71.62-1.91,1.37-1.2.76-2.88,1.38-1.69.62-3.91.62-3.38,0-6.3-1.47-2.93-1.46-5.2-4.12-2.26-2.67-3.55-6.44-1.29-3.77-1.29-8.48,0-4.79,1.47-8.83,1.46-4.04,3.91-6.93,2.44-2.88,5.72-4.48,3.29-1.6,7.01-1.6,1.78,0,3.38.31,1.6.32,2.57.67l1.16.44h.17q.54,0,.54-1.33v-11.72c0-.76-.21-1.33-.62-1.68q-.63-.54-1.34-.85-.71-.31-1.33-.57-.62-.27-.62-.8,0-.98,1.2-1.29,1.2-.31,2.88-.93,3.07-1.15,4.52-2.18,1.45-1.02,1.89-1.02.7,0,.87.45c.12.29.18.71.18,1.24q0,1.24-.13,2.75-.13,1.51-.14,3.29V73ZM196.55,50.61q-.13-2.45-.79-4.19-.67-1.73-2-2.67-1.33-.93-3.73-.93-2.31,0-4.31,1.33-1.99,1.34-3.55,3.79-1.55,2.44-2.44,6-.89,3.56-.89,7.92,0,7.93,3.38,12.33,3.37,4.41,9.23,4.41,1.86,0,2.93-.49,1.06-.49,1.6-1.47.53-.98.62-2.32.09-1.33.09-3.11v-15.04Q196.69,53.05,196.55,50.61Z"/>
+          <path class="ltr" data-i="5" data-ch="a" d="M234.95,71.05q0,2.84.35,4.26t1.87,1.42q.97,0,1.77-.89.8-.88,1.6-.88,1.07,0,1.07,1.33,0,.71-.8,1.73-.8,1.02-1.91,2c-.74.65-1.54,1.21-2.4,1.68q-1.29.71-2.35.71-2.32,0-3.83-1.51-1.52-1.5-2.5-4.52h-.53l-1.88,1.59q-2.31,1.96-4.36,3.33-2.05,1.38-4.54,1.38-2.86,0-4.59-1.91-1.74-1.91-1.74-5.28,0-2.93.98-5.15.98-2.22,2.85-4.04,1.87-1.82,4.5-3.42,2.63-1.6,5.84-3.19l2.22-1.16c.48-.23.76-.49.85-.75s.13-.73.13-1.38v-6.3q0-3.73-.58-5.42-.57-1.68-2.89-1.68-2.32,0-3.65,1.55-1.34,1.55-2.59,4.39-.98,2.23-2.18,3.78-1.2,1.55-3.88,1.55c-.47,0-.87-.15-1.2-.44-.33-.3-.49-.68-.49-1.16q0-1.95,1.2-4.17,1.21-2.22,3.39-4.04,2.18-1.82,5.17-3.02,2.98-1.2,6.46-1.2,2.85,0,4.58.67,1.74.67,2.63,1.95.89,1.29,1.16,3.2.27,1.91.27,4.39V71.05ZM227.14,61.02c-.18,0-.48.12-.89.35l-2.93,1.42q-5.24,2.67-5.24,8.88,0,2.58.93,3.91.94,1.33,2.44,1.33,1.07,0,2.14-.58,1.06-.57,1.95-1.6.88-1.02,1.46-2.44.58-1.42.58-3.19v-7.02Q227.58,61.02,227.14,61.02Z"/>
+          <path class="ltr" data-i="6" data-ch="c" d="M262.73,40.81q1.87.48,3.24,1.25t2.22,1.74.85,2.13q0,3.37-.67,5.28-.67,1.91-1.73,1.91-1.24,0-2.4-2.58-.8-1.68-1.42-3.15-.62-1.46-1.33-2.44-.71-.98-1.55-1.55-.85-.58-2.09-.58-1.6,0-3.28,1.19-1.69,1.19-3.02,3.45-1.33,2.25-2.18,5.43-.84,3.18-.84,7.24,0,4.15.93,7.42.93,3.27,2.58,5.52,1.64,2.25,3.86,3.45,2.22,1.19,4.88,1.19,1.69,0,3.06-.58,1.38-.58,2.31-1.29.93-.71,1.51-1.28c.39-.39.67-.58.84-.58q1.16,0,1.16,1.15,0,.8-.93,2.09-.94,1.29-2.58,2.49-1.64,1.19-3.95,2.08-2.31.89-4.97.89-3.55,0-6.57-1.47-3.02-1.46-5.24-4.17-2.22-2.7-3.46-6.57-1.24-3.86-1.24-8.65,0-4.97,1.37-8.92,1.38-3.95,3.78-6.75,2.39-2.8,5.68-4.31,3.28-1.51,7.19-1.51Q260.87,40.33,262.73,40.81Z"/>
+          <path class="ltr" data-i="7" data-ch="h" d="M282.09,45.66c0,.77.05,1.15.17,1.15q.27,0,.71-.53l.89-1.15q1.69-2.22,4-3.51t4.79-1.29q5.33,0,8.3,3.64,2.98,3.64,2.98,10.39v19.89q0,1.42.17,2.22.18.79.89,1.24.71.53,1.24.66.54.14.94.27.39.13.62.4c.14.18.22.5.22.98q0,1.24-1.33,1.24-.98,0-2.61-.27-1.64-.26-3.83-.26-2.28,0-4.09.26-1.81.27-3.06.27-1.59,0-1.59-1.42c0-.41.09-.71.26-.89.18-.18.42-.29.71-.35q.45-.09,1.02-.18c.39-.06.79-.18,1.2-.36q1.33-.62,1.6-1.42.27-.8.27-2.39v-17.94q0-10.74-7.06-10.74-3.22,0-5.31,2.31-2.1,2.31-2.1,7.1v19.27q0,1.33.26,2.22.27.88,1.07,1.42.62.44,1.24.48c.41.03.78.09,1.11.18q.49.13.8.4.31.27.31,1.07,0,1.24-1.51,1.24-.89,0-2.65-.27-1.77-.26-4.32-.26-2.54,0-4.31.26-1.77.27-2.83.27-1.6,0-1.6-1.42,0-.62.26-.84c.18-.15.4-.26.67-.32.27-.05.59-.11.98-.17q.57-.09,1.28-.36,1.42-.53,1.65-1.37.22-.85.22-2.53V29.95q0-1.95-.62-2.76-.63-.79-1.34-1.1-.71-.31-1.33-.45c-.41-.09-.62-.37-.62-.84q0-.98,1.2-1.29,1.2-.31,2.88-.93,3.07-1.15,4.52-2.18,1.45-1.02,1.89-1.02.7,0,.88.45c.11.29.17.71.17,1.24q0,1.24-.13,2.75-.13,1.51-.13,3.29V45.66Z"/>
+          <path class="ltr" data-i="8" data-ch="i" d="M320.7,74.33q0,1.6.31,2.4t1.11,1.24c.48.24.94.39,1.38.45.44.06.83.13,1.15.22q.49.13.8.4c.21.18.31.47.31.89q0,1.42-1.59,1.42-1.34,0-3.19-.31-1.86-.31-3.96-.31-2.28,0-3.87.31-1.59.31-2.57.31-1.33,0-1.33-1.51c0-.41.07-.71.22-.89.15-.18.36-.29.62-.35.27-.06.55-.11.85-.14q.44-.04.97-.31.98-.53,1.2-1.29.22-.75.22-2.53v-20.95q0-2.39-.57-3.19-.58-.8-1.25-1.02-.66-.22-1.24-.27c-.38-.03-.58-.34-.58-.93q0-.98,1.2-1.6,1.2-.62,3.41-1.86,1.32-.8,2.24-1.6.92-.8,1.53-1.42.62-.62,1.01-1.02c.26-.27.51-.4.75-.4q.87,0,.87,1.86V74.33ZM320.17,26.4q1.15,1.51,1.15,3.37,0,1.86-1.15,3.37-1.15,1.51-2.75,1.51-1.6,0-2.75-1.51-1.16-1.51-1.16-3.37,0-1.87,1.16-3.37,1.15-1.51,2.75-1.51Q319.02,24.89,320.17,26.4Z"/>
+          <path class="ltr" data-i="9" data-ch="l" d="M339.35,74.25q0,2.93,1.68,3.72.71.36,1.42.4t1.29.14.93.4c.24.2.36.57.36,1.11q0,1.24-1.78,1.24-1.51,0-3.45-.27-1.95-.26-4.14-.26-2.28,0-4.09.26-1.81.27-3.06.27-1.59,0-1.59-1.42,0-1.24.88-1.24.98,0,2.4-.54,1.24-.44,1.51-1.2.27-.75.27-2.08V28.62q0-1.16-.58-1.69-.58-.53-1.33-.8-.76-.27-1.33-.53c-.39-.18-.58-.45-.58-.8q0-.98,1.2-1.29,1.2-.31,2.79-.93,3.07-1.15,4.52-2.18,1.45-1.02,1.89-1.02.7,0,.87.45c.12.29.18.71.18,1.24q0,1.15-.13,2.66-.13,1.51-.13,3.38V74.25Z"/>
+          <path class="ltr" data-i="10" data-ch="l" d="M358.43,74.25q0,2.93,1.69,3.72.71.36,1.42.4t1.29.14.93.4c.23.2.35.57.35,1.11q0,1.24-1.77,1.24-1.51,0-3.46-.27-1.94-.26-4.13-.26-2.28,0-4.09.26-1.82.27-3.06.27-1.6,0-1.6-1.42,0-1.24.89-1.24.98,0,2.4-.54,1.24-.44,1.51-1.2.26-.75.26-2.08V28.62q0-1.16-.57-1.69-.58-.53-1.33-.8-.76-.27-1.34-.53c-.38-.18-.57-.45-.57-.8q0-.98,1.2-1.29,1.19-.31,2.79-.93,3.07-1.15,4.52-2.18,1.44-1.02,1.88-1.02.7,0,.88.45c.12.29.18.71.18,1.24q0,1.15-.13,2.66-.14,1.51-.14,3.38V74.25Z"/>
+        </g>
+
+        
+        <g id="ball" class="ball">
+          <circle class="paper" cx="383.15" cy="18.34" r="17.4"/>
+          <path class="ink" d="M383.15.32c9.95,0,18.02,8.08,18.02,18.03s-8.07,18.03-18.02,18.03-18.02-8.07-18.02-18.03S373.21.32,383.15.32ZM377.59,7.71l-1.55,6.69h.61c.39-.88.91-1.48,1.52-1.8.88-.46,2.2-.68,3.93-.68h4.46l-5.86,17.76h2.5l7.22-21.96h-12.83Z"/>
+        </g>
+      </svg></div></div>
+<main id="g"></main>
+<footer id="count"></footer>
+<div id="bar" hidden><b id="mn">0 marked</b><button id="mclear">Clear</button><button id="mcopy">Copy list</button></div>
+<script src="manifest.js"></script>
+<script src="../assets/js/sky.js?v=4"></script>
+<script src="../assets/js/weather.js?v=3"></script>
+<script src="../assets/js/intro.js"></script>
+<script>
+const {items,videos}=window.GALLERY;
+const EXCLUDE_YEARS=['2010'];   // dated by a camera clock that was never set
+const all=[...videos.map(v=>({...v,ty:'vid'})),...items.map(i=>({...i,ty:'img'}))]
+  .sort((a,b)=>a.s<b.s?-1:a.s>b.s?1:0)
+  .filter(i=>!EXCLUDE_YEARS.some(y=>String(i.d).endsWith(y)));
+const g=document.getElementById('g');
+const GAP=1;
+if('scrollRestoration' in history)history.scrollRestoration='manual';
+/* ---- edit mode: mark photos to delete (?edit=1). Marks are kept in localStorage and sent to the dev server. ---- */
+const EDIT=new URLSearchParams(location.search).has('edit');
+const marks=new Set(JSON.parse(localStorage.getItem('gal_marks')||'[]'));
+const mkey=it=>it.ty+':'+it.n;
+function pruneMarks(){const ok=new Set(all.map(mkey));[...marks].forEach(k=>{if(!ok.has(k))marks.delete(k)})}
+function saveMarks(){
+  localStorage.setItem('gal_marks',JSON.stringify([...marks]));
+  document.getElementById('mn').textContent=marks.size+' marked';
+  document.getElementById('bar').hidden=!EDIT;
+  fetch('/__marks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([...marks])}).catch(()=>{});
+}
+let firstLoad=true,filter='all',dateF='',tiles=[],exp=-1,W=0,raf=0;
+
+/* ---- springs: underdamped & mass-dependent => bounce, jostle, big tiles lag/swing slower ---- */
+const K=360,ZETA=.92;
+const mk=v=>({v,vel:0,t:v});
+
+function stepP(P,m,dt){
+  const c=2*ZETA*Math.sqrt(K*m);
+  const a=(-K*(P.v-P.t)-c*P.vel)/m;P.vel+=a*dt;P.v+=P.vel*dt;
+  if(Math.abs(P.v-P.t)<.05&&Math.abs(P.vel)<.5){P.v=P.t;P.vel=0;return false}return true;
+}
+let Z=0;   // thumbnail size slider (starts at the smallest size): 100 = normal, 0 = as many columns as fit the whole gallery on one screen
+function baseCols(){const w=innerWidth;return w>1400?6:w>1000?5:w>700?4:w>480?3:2}
+const phone=()=>innerWidth<=640;
+function cols(){
+  const b=baseCols(),z=phone()?50+Z/2:Z;   // phones: the smallest size is today's 50% position (lighter on weak devices)
+  if(z>=100)return b;
+  const N=Math.max(tiles.length,1),mx=Math.max(b,Math.min(64,Math.ceil(Math.sqrt(N*(g.clientWidth||innerWidth)/Math.max(300,innerHeight-110)))));
+  return Math.max(b,Math.round(b*Math.pow(mx/b,(100-z)/100)));
+}
+const microSrc=it=>it.ty==='vid'?`micro/v_${it.n}.webp`:`micro/${it.n}.webp`;
+
+/* masonry. The open tile spans `span` columns near `pref`; short columns beside it are
+   filled by stretching (cropping) the tile above them, so no empty gaps are left */
+function place(ei,span,pref,maxH,cc){
+  const c=cc||cols(),cw=(W-(c-1)*GAP)/c,hs=new Array(c).fill(0),last=new Array(c).fill(-1),out=[];
+  tiles.forEach((T,i)=>{
+    if(i===ei){
+      const w=span*cw+(span-1)*GAP,h=Math.min(w*T.it.h/T.it.w,maxH||1e9);
+      let col=0,bs=1e9;
+      for(let j=Math.max(0,pref-1);j<=Math.min(c-span,pref+1);j++){
+        const m=Math.max(...hs.slice(j,j+span)),waste=hs.slice(j,j+span).reduce((q,v)=>q+m-v,0)+Math.abs(j-pref)*40;
+        if(waste<bs){bs=waste;col=j}
+      }
+      const y=Math.max(...hs.slice(col,col+span));
+      for(let j=col;j<col+span;j++){if(y>hs[j]&&last[j]>=0)out[last[j]].h+=y-hs[j];hs[j]=y+h+GAP;last[j]=-2}
+      out[i]={x:col*(cw+GAP),y,w,h,col};return;
+    }
+    const w=cw,h=w*T.it.h/T.it.w;let col=0;
+    for(let j=1;j<c;j++)if(hs[j]<hs[col]-.5)col=j;
+    out[i]={x:col*(cw+GAP),y:hs[col],w,h,col};hs[col]+=h+GAP;last[col]=i;
+  });
+  return {out,H:Math.max(...hs)};
+}
+
+/* mode: 'click' (ripple from origin) | 'resize' (immediate, no delay) | 'init' (snap, no motion) */
+function layout(origin,mode){
+  W=g.clientWidth;const now=performance.now();
+  const c0=cols();document.body.classList.toggle('tiny',c0>=12);let res=place(-1,1,0),rect=null;
+  if(exp>=0){
+    /* The open tile gets its own aspect ratio (no bars / no crop): pick the grid (cc columns, s spanned) whose
+       width best matches min(~3/4 of the width, the width that fits the screen height). Others shrink to that grid. */
+    const E=tiles[exp].it,ratio=E.h/E.w,maxH=innerHeight*.9,frac=baseCols()<=3?1:.72;
+    const target=Math.min(W*frac,maxH/ratio),pref=c0+(c0<=3?2:3);
+    let best=null;
+    for(let cc=c0+2;cc<=c0+5;cc++){const cw=(W-(cc-1)*GAP)/cc;
+      for(let sp=1;sp<=cc;sp++){const w=sp*cw+(sp-1)*GAP,err=Math.abs(w-target)/target+Math.abs(cc-pref)*.015+(sp<2&&cc>3?.3:0);
+        if(!best||err<best.err)best={err,cc,sp}}}
+    res=place(exp,best.sp,Math.round(res.out[exp].col*best.cc/c0),undefined,best.cc);rect=res.out[exp];
+  }
+  const gt=g.getBoundingClientRect().top+scrollY,vt=scrollY-gt-500,vb=scrollY-gt+innerHeight+500;
+  const o=tiles[origin],oc=o?{x:o.x.v+o.w.v/2,y:o.y.v+o.h.v/2}:null;
+  tiles.forEach((T,i)=>{
+    const r=res.out[i];
+    const mic=r.w<70;if(T.micro!==mic){T.micro=mic;T.im.src=mic?microSrc(T.it):src(T.it)}
+    T.x.t=r.x;T.y.t=r.y;T.w.t=r.w;T.h.t=r.h;
+    T.m=.9+Math.min(r.w*r.h/90000,.9);                 // heavier = bigger
+    if(mode==='init'){for(const k of ['x','y','w','h']){T[k].v=T[k].t;T[k].vel=0}paint(T);T.start=0;T.on=false;return}
+    /* tiles that are off-screen both before and after: jump, don't animate (keeps big galleries smooth) */
+    const off=(T.y.v>vb||T.y.v+T.h.v<vt)&&(r.y>vb||r.y+r.h<vt);
+    if(off){for(const k of ['x','y','w','h']){T[k].v=T[k].t;T[k].vel=0}paint(T);T.on=false;return}
+    const ring=oc?Math.hypot(T.x.v-oc.x,T.y.v-oc.y):0;
+    T.start=mode==='click'?now+Math.min(ring*.04,90)+(i===exp?70:0):0;T.on=true;
+  });
+  g.style.height=Math.max(res.H,rect?rect.y+rect.h:0)+'px';
+  kick();
+}
+
+function paint(T){const s=T.el.style;s.width=Math.max(T.w.v,1)+'px';s.height=Math.max(T.h.v,1)+'px';s.transform=`translate(${T.x.v}px,${T.y.v+T.oy.v}px)`}
+let last=0;
+function kick(){if(!raf){last=performance.now();raf=requestAnimationFrame(tick)}}
+function tick(now){
+  const dt=Math.min((now-last)/1000,.033)/2;last=now;let busy=false;
+  for(const T of tiles){
+    if(!T.on)continue;
+    if(now<T.start){busy=true;continue}
+    let m=false;
+    for(let n=0;n<2;n++)for(const k of ['x','y','w','h','oy'])m=stepP(T[k],T.m,dt)||m;
+    paint(T);if(m)busy=true;else T.on=false;
+  }
+  raf=busy?requestAnimationFrame(tick):0;
+}
+
+const src=it=>it.ty==='vid'?it.poster:`thumb/${it.n}.webp`;
+/* ---- list for the current tab ---- */
+function makeList(){
+  const list=all.filter(i=>(filter==='all'||i.ty===filter)&&(!dateF||filter!=='img'||i.d===dateF));
+  if(filter==='img'){const dir=dateF?1:-1;list.sort((x,y)=>(x.s<y.s?-1:x.s>y.s?1:0)*dir)}   // Photo: All dates = newest first, a single date = oldest first
+  /* All = loosely ordered by colour (red -> orange -> yellow -> green -> blue -> indigo -> violet), then the
+     gray / black / white ones dark -> light. A random jitter keeps it from looking mechanical. */
+  if(filter==='all'){
+    const JIT=40,rnd=()=>Math.random()*2-1;
+    const key=i=>i.c>=0?i.c+rnd()*JIT:360+(i.v||0)*3.6+rnd()*JIT*.8;
+    list.forEach(i=>i._k=key(i));list.sort((a,b)=>a._k-b._k);
+    const v=list.filter(i=>i.ty==='vid');if(v.length){const pick=v[Math.floor(Math.random()*v.length)];list.splice(list.indexOf(pick),1);list.unshift(pick)}   // a video always comes first
+  }
+  return list;
+}
+
+/* tiles are built and positioned below the fold first ("held"); startRise() lets them come up once everything on screen is loaded */
+function build(list,hold){
+  holding=!!hold;scrollTo(0,0);
+  g.innerHTML='';exp=-1;
+  tiles=list.map((it,i)=>{
+    const el=document.createElement('div');el.className='it'+(it.ty==='vid'?' v':'');
+    const im=new Image();im.alt=it.n;im.decoding='async';im.loading='lazy';   // lazy: only tiles near the screen download. src is set by layout() (micro or normal thumbnail, depending on the tile size)
+    const info=document.createElement('div');info.className='info';
+    info.innerHTML=`<b>${it.d} &middot; ${it.k}</b>${it.t} KST${it.l?' &middot; '+it.l:''}`;
+    const x=document.createElement('div');x.className='x';x.textContent='✕';
+    el.append(im,info,x);g.append(el);
+    if(EDIT){
+      const ov=document.createElement('div');ov.className='mkov';
+      const mk=document.createElement('div');mk.className='mk';mk.textContent='✕';mk.title='mark to delete';
+      mk.onclick=e=>{e.stopPropagation();const k=mkey(it);marks.has(k)?marks.delete(k):marks.add(k);el.classList.toggle('marked',marks.has(k));saveMarks()};
+      el.append(ov,mk);if(marks.has(mkey(it)))el.classList.add('marked');
+    }
+    const T={it,el,im,x:mk(0),y:mk(0),w:mk(0),h:mk(0),oy:mk(0),start:0,on:false,m:1,rd:null};
+    el.onclick=()=>toggle(i);return T;
+  });
+  document.getElementById('count').textContent=tiles.length+' items';
+  /* whenever All is shown: the first tile (a video) is already open, big and playing when the tiles appear */
+  if(filter==='all'&&tiles[0]&&tiles[0].it.ty==='vid'){exp=0;open(0)}
+  document.documentElement.classList.add('intro');
+  layout(-1,'init');
+  const vh=innerHeight;
+  tiles.forEach(T=>{
+    if(T.y.t>vh+300)return;
+    T.im.loading='eager';                         // everything near the first screen loads right away
+    if(T.y.t>vh)return;
+    T.y.v=T.y.t+vh+80;T.y.vel=0;T.rd=T.y.t*.22+(T.x.t/W)*60;paint(T);
+  });
+  g.style.visibility=hold?'hidden':'';   // while held, nothing of the gallery shows (not even tiles that sit below the first screen)
+  if(!hold)startRise();
+}
+function startRise(){
+  g.style.visibility='';
+  const now=performance.now();
+  holding=false;scrollTo(0,0);
+  const v=tiles[0]&&tiles[0].el.querySelector('video');if(v){v.preload='auto';try{v.currentTime=0}catch(e){}playVid(v)}   // the opening video starts only now, when the screen appears
+  tiles.forEach(T=>{if(T.rd!=null){T.start=now+T.rd;T.on=true;T.rd=null}});
+  setTimeout(()=>document.documentElement.classList.remove('intro'),2200);
+  kick();
+}
+/* resolves when the images near the first screen are ready (max 15 s) */
+function waitTiles(){
+  const vh=innerHeight;
+  const pend=tiles.filter(T=>T.y.t<=vh+300).map(T=>new Promise(res=>{const im=T.im;
+    if(im.complete&&im.naturalWidth)return res();im.addEventListener('load',res,{once:true});im.addEventListener('error',res,{once:true})}));
+  /* the opening video is NOT awaited: phones (iOS) never preload a video before play(), which made every load wait out the timeout */
+  return Promise.race([Promise.all(pend),new Promise(res=>setTimeout(res,15000))]);
+}
+/* tab / date change: build while hidden, wait until loaded, then let the tiles rise */
+async function rebuild(){
+  const my=++rebuildId;build(makeList(),true);await waitTiles();if(my===rebuildId)startRise();
+}
+let rebuildId=0,holding=false;
+function playVid(v){v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})})}
+/* first load: keep the logo intro looping until everything is ready, then let its last pass finish */
+async function boot(){
+  if(phone()){Z=100;zoomEl.value=100}   // phones: start at the normal size (slider at the right)
+  const root=document.documentElement;let loaded=false;
+  build(makeList(),true);
+  const ready=waitTiles().then(()=>{loaded=true});
+  const introDone=()=>new Promise(res=>{
+    if(root.classList.contains('is-done'))return setTimeout(res,1000);
+    new MutationObserver((m,o)=>{if(root.classList.contains('is-done')){o.disconnect();setTimeout(res,1000)}})
+      .observe(root,{attributes:true,attributeFilter:['class']});
+  });
+  for(;;){
+    await introDone();
+    if(loaded)break;
+    if(window.__intro&&window.__intro.play)window.__intro.play();else{await ready;break}
+  }
+  document.body.classList.add('ready');document.getElementById('loader').classList.add('done');
+  startRise();
+}
+
+function toggle(i){
+  const prev=exp;
+  if(prev>=0)close(prev);
+  exp=(prev===i)?-1:i;
+  if(exp>=0)open(exp);
+  layout(i,'click');
+  if(exp>=0)setTimeout(()=>{
+    const T=tiles[exp],top=g.getBoundingClientRect().top+scrollY+T.y.t;
+    if(top<scrollY+70||top+T.h.t>scrollY+innerHeight)scrollTo({top:top-80,behavior:'smooth'});
+  },200);
+}
+function open(i){
+  const T=tiles[i];T.el.classList.add('open');
+  if(T.it.ty==='vid'){
+    const bd=document.createElement('div');bd.className='bd';bd.style.backgroundImage=`url(${T.it.poster})`;T.im.after(bd);
+    let v=T.auto;T.auto=null;
+    if(v){v.classList.remove('auto');v.muted=false;v.controls=true;v.onclick=e=>e.stopPropagation();playVid(v)}
+    else{v=document.createElement('video');v.src=T.it.src;v.controls=true;v.playsInline=true;v.loop=true;v.poster=T.it.poster;v.preload=holding?'none':'auto';   // while held, the video must not hog the bandwidth the images need
+    v.onclick=e=>e.stopPropagation();bd.after(v);if(!holding)playVid(v)}
+  }
+  else{const f=new Image();f.src=`full/${T.it.n}.webp`;f.className='full';f.onload=()=>f.classList.add('ld');T.im.after(f);T.full=f}
+}
+function close(i){
+  const T=tiles[i];T.el.classList.remove('open');
+  T.el.querySelector('video')?.remove();T.el.querySelector('.bd')?.remove();if(T.full){T.full.remove();T.full=null}
+}
+
+const datesEl=document.getElementById('dates');
+function drawDates(){
+  const ds=[...new Set(all.filter(i=>i.ty==='img').map(i=>i.d))].sort((a,b)=>new Date(b)-new Date(a));
+  datesEl.hidden=filter!=='img'||ds.length<1;
+  datesEl.innerHTML='';
+  [['','All dates'],...ds.map(d=>[d,d])].forEach(([v,label])=>{
+    const b=document.createElement('button');b.textContent=label;b.className=v===dateF?'on':'';
+    b.onclick=()=>{dateF=v;drawDates();scrollTo(0,0);rebuild()};datesEl.append(b);
+  });
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelector('nav .on').classList.remove('on');b.classList.add('on');filter=b.dataset.f;dateF='';Z=filter==='all'&&!phone()?0:100;zoomEl.value=Z;   // desktop: All starts at the smallest size, Photo/Video at the normal size; phones: always the normal size (rightmost)
+  drawDates();scrollTo(0,0);rebuild()});
+const zoomEl=document.getElementById('zoom');let zq=0;
+zoomEl.oninput=()=>{Z=+zoomEl.value;if(exp>=0){close(exp);exp=-1}if(zq)return;zq=requestAnimationFrame(()=>{zq=0;layout(-1,'init')})};   // snap while dragging: stays smooth with 1000+ tiles
+let rq=0;addEventListener('resize',()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;layout(-1,'resize')})});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&exp>=0)toggle(exp)});
+/* header text follows the sky: light text on a dark (night) sky, dark text on a bright one */
+function tone(){const l=window.SKY&&typeof SKY.lum==='number'?SKY.lum:.68,r=document.documentElement.style;
+  r.setProperty('--fg',l<.5?'#fff':'#424243');r.setProperty('--logo-filter',l<.5?'brightness(0) invert(1)':'none');   // wordmark follows the menu colour: white at night, #424243 by day
+  r.setProperty('--mute',l<.5?'rgba(255,255,255,.65)':'rgba(66,66,67,.6)')}
+tone();setInterval(tone,400);
+if(EDIT){
+  document.getElementById('mclear').onclick=()=>{if(!marks.size||!confirm('Clear all marks?'))return;marks.clear();tiles.forEach(T=>T.el.classList.remove('marked'));saveMarks()};
+  document.getElementById('mcopy').onclick=()=>{const t=[...marks].join('\n');(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>prompt('Marked list',t))};
+  pruneMarks();saveMarks();
+}
+boot();
+</script>
+<!-- 주소 뒤에 ?debug=1 을 붙이면 하늘 시간바(sky-debug.js)가 뜬다. -->
+<script>
+  if (new URLSearchParams(location.search).get('debug') === '1') {
+    const debug = document.createElement('script');
+    debug.src = '../assets/js/sky-debug.js?v=2';
+    document.body.append(debug);
+  }
+</script>
+</body>
+</html>
